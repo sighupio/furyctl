@@ -125,6 +125,39 @@ func (s clusterState) unreachableError(controlPlane []string) error {
 	)
 }
 
+// assessNoCluster decides what to do when no control plane host gave admin.conf. The kubeconfig is
+// the file that the kubernetes phase of an earlier apply saved, empty when there is none, and
+// apiAnswers is true when its API answers. An answer means that the cluster exists, and to
+// continue would apply it as a first install, without the checks of the stored configuration.
+func assessNoCluster(kubeconfig string, apiAnswers, upgrade bool) (string, error) {
+	switch {
+	case apiAnswers:
+		return "", fmt.Errorf(
+			"%w: no control plane host gives its kubeconfig, but the Kubernetes API answers with %s. "+
+				"Make sure that this machine reaches the hosts over SSH, then apply again",
+			errClusterUnreachable,
+			kubeconfig,
+		)
+
+	case upgrade:
+		return "", fmt.Errorf(
+			"%w: --upgrade needs a cluster, and no control plane host gives its kubeconfig. Make sure "+
+				"that this machine reaches the hosts over SSH, or apply without --upgrade to create the cluster",
+			errClusterUnreachable,
+		)
+
+	case kubeconfig != "":
+		return fmt.Sprintf(
+			"The kubeconfig of an earlier apply, %s, does not reach the Kubernetes API. furyctl continues "+
+				"as if the cluster does not exist.",
+			kubeconfig,
+		), nil
+
+	default:
+		return "", nil
+	}
+}
+
 // summary gives one line that says what the preflight check found.
 func (s clusterState) summary() string {
 	total := len(s.Reachable) + len(s.Unreachable)

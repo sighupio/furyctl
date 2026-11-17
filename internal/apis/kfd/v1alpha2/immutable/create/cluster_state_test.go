@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	preflightx "github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/preflight"
 )
 
 // Each case is a state that the preflight playbook can write. The control plane holds cp1 and
@@ -179,4 +181,82 @@ func TestClusterStateAnswers(t *testing.T) {
 	assert.False(t, clusterState{Reachable: []string{"cp1"}, Unreachable: []string{"w1"}}.answers(nodes))
 	// An inventory that does not hold a node gives no answer for it.
 	assert.False(t, clusterState{Reachable: []string{"cp1"}}.answers(nodes))
+}
+
+// Each case is an apply where no control plane host gave admin.conf, for example because this
+// machine cannot reach the hosts over SSH, or because they do not exist yet.
+func TestAssessNoCluster(t *testing.T) {
+	t.Parallel()
+
+	const kubeconfig = "/work/kubernetes/admin.conf"
+
+	tests := []struct {
+		name        string
+		kubeconfig  string
+		apiAnswers  bool
+		upgrade     bool
+		warnContain string
+		errContain  string
+	}{
+		{
+			name: "a first apply",
+		},
+		{
+			name:       "the cluster API answers, so the cluster exists",
+			kubeconfig: kubeconfig,
+			apiAnswers: true,
+			errContain: "but the Kubernetes API answers with /work/kubernetes/admin.conf. Make sure that this machine reaches the hosts over SSH",
+		},
+		{
+			name:       "--upgrade and no cluster",
+			upgrade:    true,
+			errContain: "--upgrade needs a cluster",
+		},
+		{
+			name:        "the kubeconfig of a deleted cluster",
+			kubeconfig:  kubeconfig,
+			warnContain: "The kubeconfig of an earlier apply, /work/kubernetes/admin.conf, does not reach the Kubernetes API",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			warning, err := assessNoCluster(test.kubeconfig, test.apiAnswers, test.upgrade)
+
+			if test.errContain != "" {
+				require.ErrorIs(t, err, errClusterUnreachable)
+				assert.Contains(t, err.Error(), test.errContain)
+				assert.Empty(t, warning)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			if test.warnContain == "" {
+				assert.Empty(t, warning)
+			} else {
+				assert.Contains(t, warning, test.warnContain)
+			}
+		})
+	}
+}
+
+// With no state file, an error of the playbook means "no answer" for the legacy playbook only.
+func TestHostsAnswerPlaybookErrorWithNoState(t *testing.T) {
+	t.Parallel()
+
+	errPlaybook := errors.New("exit status 250")
+	hosts := []string{"cp1"}
+
+	_, warning, err := hostsAnswer(clusterState{}, false, errPlaybook, "fetch-admin-conf-playbook.yaml", hosts, hosts)
+	require.ErrorIs(t, err, errPlaybook)
+	assert.Empty(t, warning)
+
+	answer, warning, err := hostsAnswer(clusterState{}, false, errPlaybook, preflightx.LegacyVerifyPlaybook, hosts, hosts)
+	require.NoError(t, err)
+	assert.False(t, answer)
+	assert.Contains(t, warning, "could not read these control plane hosts: cp1")
 }
