@@ -114,6 +114,21 @@ func (r *Runner) Version() (string, error) {
 	return out, nil
 }
 
+// VersionProbe asks the API server of kubeconfig for its version, and does not read KUBECONFIG.
+// A failure is expected and saves no output file.
+func (r *Runner) VersionProbe(kubeconfig string) error {
+	cmd, id := r.newCmd([]string{"version", "--kubeconfig", kubeconfig, "--request-timeout", "10s", "-o", "json"}, false)
+	defer r.deleteCmd(id)
+
+	cmd.Probe = true
+
+	if _, err := execx.CombinedOutput(cmd); err != nil {
+		return fmt.Errorf("error getting the server version: %w", err)
+	}
+
+	return nil
+}
+
 func (r *Runner) Stop() error {
 	for _, cmd := range r.cmds {
 		if err := cmd.Stop(); err != nil {
