@@ -298,7 +298,7 @@ func printUpgradePaths(w io.Writer, fsys fs.FS, kind, from string) error {
 	_, _ = fmt.Fprintln(tw, "TARGET\tRELEASE NOTES")
 
 	for _, to := range direct {
-		_, _ = fmt.Fprintf(tw, "%s\thttps://github.com/sighupio/distribution/releases/tag/v%s\n", to, to)
+		_, _ = fmt.Fprintf(tw, "%s\thttps://docs.sighup.io/docs/releases/v%s\n", to, to)
 	}
 
 	if err := tw.Flush(); err != nil {
