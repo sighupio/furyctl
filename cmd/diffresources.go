@@ -121,8 +121,11 @@ func diffResources(out io.Writer, flags DiffCommandFlags, res dist.DownloadResul
 		}
 	}
 
+	// The errors are only logged at Debug: an error of the preflight holds the values of the changed fields.
 	if err := dryRunApply(paths, flags, res); err != nil {
-		if werr := writeOut(out, "\nRESOURCES   not compared: %v\n", err); werr != nil {
+		logrus.Debugf("The resources were not compared: %v", err)
+
+		if werr := writeOut(out, "\nRESOURCES   not compared: the dry-run apply failed (run with --debug for the reason)\n"); werr != nil {
 			return werr
 		}
 
@@ -136,7 +139,10 @@ func diffResources(out io.Writer, flags DiffCommandFlags, res dist.DownloadResul
 		if err != nil {
 			compared = false
 
-			if werr := writeOut(out, "\nRESOURCES   %s: not compared: %v\n", phase, err); werr != nil {
+			logrus.Debugf("The %s phase was not compared: %v", phase, err)
+
+			if werr := writeOut(out, "\nRESOURCES   %s: not compared: the kapp diff failed (run with --debug for the reason)\n",
+				phase); werr != nil {
 				return werr
 			}
 
@@ -205,6 +211,14 @@ func diffDependencies(flags DiffCommandFlags, res dist.DownloadResult, basePath 
 
 // dryRunApply renders the phases as `furyctl apply --dry-run` does, with the same --phase.
 func dryRunApply(paths cluster.CreatorPaths, flags DiffCommandFlags, res dist.DownloadResult) error {
+	// Apply logs at Info the changes it handles, with their values, which the CONFIG table hides.
+	if !flags.Debug {
+		level := logrus.GetLevel()
+
+		logrus.SetLevel(logrus.WarnLevel)
+		defer logrus.SetLevel(level)
+	}
+
 	creator, err := cluster.NewCreator(
 		res.MinimalConf,
 		res.DistroManifest,
@@ -334,7 +348,9 @@ func hasHelmReleases(configPath string) bool {
 func writeHelmReleases(out io.Writer, paths cluster.CreatorPaths, res dist.DownloadResult) (bool, error) {
 	rows, changed, err := diffHelmReleases(paths, res)
 	if err != nil {
-		return false, writeOut(out, "\nRESOURCES   helm releases: not compared: %v\n", err)
+		logrus.Debugf("The helm releases were not compared: %v", err)
+
+		return false, writeOut(out, "\nRESOURCES   helm releases: not compared: helmfile diff failed (run with --debug for the reason)\n")
 	}
 
 	if changed && len(rows) == 0 {

@@ -81,8 +81,9 @@ Then, unless --config-only is set, the diff runs "furyctl apply --dry-run" with 
 (all the phases when --phase is not set, so it connects to the nodes like a dry run does) and
 compares the rendered distribution and plugins with the cluster: the RESOURCES section lists what kapp and helm would create (+), update (~) or delete (-), without
 the values of the helm releases. The dry run writes nothing to the cluster and takes the lock of
-apply. A change that the apply would refuse is reported as not compared, with the reason, and the
-exit code is 1. An upgrade (a change of distributionVersion) is not compared.
+apply. A change that the apply would refuse is reported as not compared, and the exit code is 1;
+--debug prints the reason, which can hold the values of the changed fields. An upgrade (a change
+of distributionVersion) is not compared.
 The kind EKSCluster, the phases infrastructure and kubernetes, and a distribution without the diff
 scripts print the CONFIG table only, with exit code 0.`,
 		PreRun: func(cmd *cobra.Command, _ []string) {
