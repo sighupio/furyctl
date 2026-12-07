@@ -263,10 +263,7 @@ type diffRun struct {
 	PhasePath string
 }
 
-var (
-	errDiffKind  = errors.New("no rule profile for the kind of the configuration")
-	errDiffRules = errors.New("error while reading the rules of the distribution")
-)
+var errDiffKind = errors.New("no rule profile for the kind of the configuration")
 
 const (
 	// The path of the distribution phase of every kind.
@@ -327,10 +324,6 @@ func diffVerdicts(
 	// an apply does.
 	extractor, err := diffRulesExtractor(kind, distroPath, current)
 	if err != nil {
-		if !errors.Is(err, rules.ErrReadingRulesFile) {
-			return nil, fmt.Errorf("%w: %w", errDiffRules, err)
-		}
-
 		// Without rules the table has no verdict, as apply skips its rule checks when
 		// the distribution has no rules file for the kind or the file cannot be read.
 		leaves := lo.Filter(diffs.ExpandMapChanges(changelog), func(leaf diff.Change, _ int) bool {

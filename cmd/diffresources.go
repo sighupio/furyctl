@@ -40,8 +40,6 @@ const (
 var (
 	// The error of a diff that could not compare a resource section.
 	errDiffNotCompared = errors.New("the resources could not be compared")
-	// The error kapp reported in its diff output.
-	errKappDiff = errors.New("kapp diff failed")
 	// The header helm-diff prints before the changes of an object: "<namespace>, <name>, <kind> (<group>) has
 	// changed:", or "has been added:" or "has been removed:".
 	helmDiffHeader = regexp.MustCompile(
@@ -277,10 +275,6 @@ func diffPhase(phase, baseDir string) ([]kapp.Row, error) {
 	for _, file := range files {
 		result, err := kapp.ParseDiff(file)
 		if err != nil {
-			if result.KappError != "" {
-				return nil, fmt.Errorf("%w: %s", errKappDiff, result.KappError)
-			}
-
 			return nil, fmt.Errorf("error while reading %s: %w", filepath.Base(file), err)
 		}
 
