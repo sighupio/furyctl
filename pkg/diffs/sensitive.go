@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -19,6 +20,10 @@ const (
 	// A segment * of a path pattern matches any one segment, a key or a list position.
 	anySegment = "*"
 )
+
+// userinfoFallback matches a text from :// to its last @, the user and password of a
+// URL that [url.Parse] cannot read.
+var userinfoFallback = regexp.MustCompile(`(://)\S*@`)
 
 // sensitiveWords are the words that make a key sensitive. The configuration schema
 // carries no marker for secret fields, so the names of the keys are the main source.
@@ -202,10 +207,15 @@ func MaskSensitive(path []string, value any) any {
 }
 
 // maskUserinfo hides the user and password of a text that is a URL, such as
-// https://user:password@host/path. Any other text stays as it is.
+// https://user:password@host/path. A text that [url.Parse] rejects is hidden from :// to
+// its last @, if it has both. Any other text stays as it is.
 func maskUserinfo(text string) string {
 	parsed, err := url.Parse(text)
-	if err != nil || parsed.User == nil || parsed.Host == "" {
+	if err != nil {
+		return userinfoFallback.ReplaceAllString(text, "${1}"+HiddenValue+"@")
+	}
+
+	if parsed.User == nil || parsed.Host == "" {
 		return text
 	}
 
