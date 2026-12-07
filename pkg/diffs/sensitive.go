@@ -127,28 +127,12 @@ func matchesPattern(path []string, pattern string) bool {
 	return true
 }
 
-// IsListPosition reports whether a path segment is a position in a list: digits
-// only. A position is not a key, so it is never sensitive.
-func IsListPosition(segment string) bool {
-	if segment == "" {
-		return false
-	}
-
-	for _, r := range segment {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-
-	return true
-}
-
 // IsSensitivePath reports whether a change at the path holds a secret: one of its key
 // segments is sensitive, or the path is at or below one of the secret paths.
 // Everything below a sensitive key is sensitive too.
 func IsSensitivePath(path []string) bool {
 	for i, segment := range path {
-		if !IsListPosition(segment) && isSensitiveKey(segment) && !isPlainField(path[:i+1]) {
+		if isSensitiveKey(segment) && !isPlainField(path[:i+1]) {
 			return true
 		}
 	}

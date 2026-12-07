@@ -9,18 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
-	"strings"
 )
 
-const kappErrorPrefix = "kapp: Error:"
-
-var (
-	ErrInvalidDiff = errors.New("kapp output did not match the expected format")
-
-	whitespaceAfterNewlineRe = regexp.MustCompile(`\s*\n\s*`)
-)
+var ErrInvalidDiff = errors.New("kapp output did not match the expected format")
 
 // Row is one resource row of a kapp diff table.
 type Row struct {
@@ -30,11 +22,9 @@ type Row struct {
 	Op        string
 }
 
-// DiffResult is the content of a `kapp deploy --diff-run --json` file. KappError is filled even when the file is
-// not valid.
+// DiffResult is the content of a `kapp deploy --diff-run --json` file.
 type DiffResult struct {
-	Rows      []Row
-	KappError string
+	Rows []Row
 }
 
 // Changes lists the rows that create, update or delete a resource. Rows of resources that exist or that kapp
@@ -58,11 +48,10 @@ type diffTable struct {
 
 type diffFile struct {
 	Tables []diffTable `json:"tables"`
-	Lines  []string    `json:"lines"`
 }
 
-// ParseDiff reads a kapp diff file. It returns ErrInvalidDiff, together with the kapp error it found,
-// when the file is missing or does not match the expected format.
+// ParseDiff reads a kapp diff file. It returns ErrInvalidDiff when the file is missing or does not match the
+// expected format.
 func ParseDiff(path string) (DiffResult, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -75,7 +64,7 @@ func ParseDiff(path string) (DiffResult, error) {
 		return DiffResult{}, fmt.Errorf("%w: %w", ErrInvalidDiff, err)
 	}
 
-	res := DiffResult{KappError: readKappError(file.Lines)}
+	res := DiffResult{}
 
 	if len(file.Tables) == 0 {
 		return res, fmt.Errorf("%w: no table", ErrInvalidDiff)
@@ -93,19 +82,6 @@ func ParseDiff(path string) (DiffResult, error) {
 	}
 
 	return res, nil
-}
-
-// readKappError reads the kapp error out of the output lines of the file.
-func readKappError(lines []string) string {
-	kappError := ""
-
-	for _, line := range lines {
-		if strings.HasPrefix(line, kappErrorPrefix) {
-			kappError = whitespaceAfterNewlineRe.ReplaceAllString(line, " ")
-		}
-	}
-
-	return kappError
 }
 
 func readRow(raw map[string]any) (Row, error) {
