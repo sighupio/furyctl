@@ -30,6 +30,7 @@ import (
 	"github.com/sighupio/furyctl/internal/git"
 	"github.com/sighupio/furyctl/internal/state"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	iox "github.com/sighupio/furyctl/internal/x/io"
 	"github.com/sighupio/furyctl/pkg/diffs"
 	dist "github.com/sighupio/furyctl/pkg/distribution"
 	rules "github.com/sighupio/furyctl/pkg/rulesextractor"
@@ -122,6 +123,11 @@ scripts print the CONFIG table only, with exit code 0.`,
 			}
 
 			basePath := filepath.Join(flags.Outdir, ".furyctl", res.MinimalConf.Metadata.Name)
+
+			// The kubectl runner starts in basePath: it must exist also when no command used this outdir before.
+			if err := os.MkdirAll(basePath, iox.FullPermAccess); err != nil {
+				return fmt.Errorf("error while creating the working directory: %w", err)
+			}
 
 			stateStore := state.NewStore(
 				res.RepoPath,
