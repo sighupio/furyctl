@@ -80,6 +80,7 @@ type ClusterCreator struct {
 	phase                string
 	dryRun               bool
 	force                []string
+	keepOrphanPlugins    bool
 	upgrade              bool
 	externalUpgradesPath string
 	upgradeNode          string
@@ -131,6 +132,8 @@ func (c *ClusterCreator) SetProperty(name string, value any) {
 		cluster.SetPropertyValue(value, &c.dryRun)
 	case cluster.CreatorPropertyForce:
 		cluster.SetPropertyValue(value, &c.force)
+	case cluster.CreatorPropertyKeepOrphanPlugins:
+		cluster.SetPropertyValue(value, &c.keepOrphanPlugins)
 	case cluster.CreatorPropertyUpgrade:
 		cluster.SetPropertyValue(value, &c.upgrade)
 	case cluster.CreatorPropertyExternalUpgradesPath:
@@ -207,6 +210,9 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		c.kfdManifest,
 		string(c.furyctlConf.Kind),
 		c.dryRun,
+		c.stateStore,
+		c.keepOrphanPlugins,
+		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeatureMigrations),
 	)
 
 	preflight := create.NewPreFlight(

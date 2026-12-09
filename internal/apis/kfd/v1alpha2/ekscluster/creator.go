@@ -60,6 +60,7 @@ type ClusterCreator struct {
 	vpnAutoConnect       bool
 	dryRun               bool
 	force                []string
+	keepOrphanPlugins    bool
 	upgrade              bool
 	externalUpgradesPath string
 	postApplyPhases      []string
@@ -118,6 +119,8 @@ func (v *ClusterCreator) SetProperty(name string, value any) {
 		cluster.SetPropertyValue(value, &v.dryRun)
 	case cluster.CreatorPropertyForce:
 		cluster.SetPropertyValue(value, &v.force)
+	case cluster.CreatorPropertyKeepOrphanPlugins:
+		cluster.SetPropertyValue(value, &v.keepOrphanPlugins)
 	case cluster.CreatorPropertyUpgrade:
 		cluster.SetPropertyValue(value, &v.upgrade)
 	case cluster.CreatorPropertyExternalUpgradesPath:
@@ -889,6 +892,9 @@ func (v *ClusterCreator) setupPhases(upgr *upgrade.Upgrade, upgradeFlag bool, st
 		v.kfdManifest,
 		string(v.furyctlConf.Kind),
 		v.dryRun,
+		v.stateStore,
+		v.keepOrphanPlugins,
+		cluster.IsForceEnabledForFeature(v.force, cluster.ForceFeatureMigrations),
 	)
 
 	preflight, err := create.NewPreFlight(
