@@ -46,6 +46,9 @@ type Plugins struct {
 	stateStore     state.Storer
 	keepOrphans    bool
 	force          bool
+	// Set by the first run: --post-apply-phases runs the phase again before the configuration
+	// is stored, and that run must not ask or delete again.
+	orphansChecked bool
 }
 
 func NewPlugins(
@@ -408,6 +411,12 @@ func removedItems(stored pluginsBlock, current []pluginItem) []pluginItem {
 // orphansToPrune warns about the plugins removed from spec.plugins and returns the ones to delete before the
 // apply: none on a dry run, with --keep-orphan-plugins, or when the distribution has no prune script.
 func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
+	if p.orphansChecked {
+		return nil, nil
+	}
+
+	p.orphansChecked = true
+
 	removed, err := p.removedPlugins(rendered)
 	if err != nil || len(removed) == 0 {
 		return nil, err
