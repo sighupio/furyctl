@@ -246,6 +246,8 @@ func NewApplyCmd() *cobra.Command {
 				return fmt.Errorf("error while initializing the apply: %w", err)
 			}
 
+			clusterCreator.SetProperty(cluster.CreatorPropertyKeepOrphanPlugins, viper.GetBool("keep-orphan-plugins"))
+
 			if err := clusterCreator.Create(
 				cmdFlags.StartFrom,
 				cmdFlags.ProcessTimeout,
@@ -539,6 +541,13 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 		"dry-run",
 		false,
 		"Allows to inspect what resources will be created or changed before applying them",
+	)
+
+	cmd.Flags().Bool(
+		"keep-orphan-plugins",
+		false,
+		"Plugins removed from spec.plugins since the last successful apply are deleted from the cluster by default. "+
+			"When set, furyctl keeps them in the cluster and no longer tracks them",
 	)
 
 	cmd.Flags().Bool(

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/sirupsen/logrus"
 
@@ -21,6 +22,8 @@ import (
 )
 
 var (
+	// ErrConfigNotFound means the furyctl-config Secret does not exist in the cluster, as before a first install.
+	ErrConfigNotFound          = errors.New("furyctl configuration not found in the cluster")
 	errSecretDataNotFound      = errors.New("secret data not found")
 	errSecretConfigKeyNotFound = errors.New("secret config key not found")
 )
@@ -134,9 +137,13 @@ func (s *Store) GetRenderedConfig() ([]byte, error) {
 func (s *Store) getBaseConfig(key string) ([]byte, error) {
 	secret := map[string]any{}
 
-	out, err := s.KubectlRunner.Get(true, "kube-system", "secret", "furyctl-config", "-o", "yaml")
+	out, err := s.KubectlRunner.Get(true, "kube-system", "secret", "furyctl-config", "-o", "yaml", "--ignore-not-found")
 	if err != nil {
 		return nil, fmt.Errorf("error while getting current cluster config: %w", err)
+	}
+
+	if strings.TrimSpace(out) == "" {
+		return nil, ErrConfigNotFound
 	}
 
 	if err := yamlx.UnmarshalV3([]byte(out), secret); err != nil {
