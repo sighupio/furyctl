@@ -1,0 +1,305 @@
+// Copyright (c) 2017-present SIGHUP s.r.l All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build unit
+
+package gogetterx
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gogetter "github.com/hashicorp/go-getter"
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const distributionType = "application/vnd.sighup.distribution.v1"
+
+// testRegistry serves manifests by tag and blobs by digest, and counts the blob requests.
+type testRegistry struct {
+	manifests map[string][]byte // "<repo>:<tag>" -> manifest.
+	mediaType map[string]string // "<repo>:<tag>" -> manifest media type.
+	blobs     map[digest.Digest][]byte
+	blobGets  atomic.Int32
+	status    int // When set, every manifest request returns it.
+}
+
+func (r *testRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	path := strings.TrimPrefix(req.URL.Path, "/v2/")
+
+	if repo, ref, ok := strings.Cut(path, "/manifests/"); ok {
+		if r.status != 0 {
+			w.WriteHeader(r.status)
+
+			return
+		}
+
+		body, found := r.manifests[repo+":"+ref]
+		if !found {
+			w.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+
+		w.Header().Set("Content-Type", r.mediaType[repo+":"+ref])
+		w.Header().Set("Docker-Content-Digest", digest.FromBytes(body).String())
+		_, _ = w.Write(body)
+
+		return
+	}
+
+	if _, d, ok := strings.Cut(path, "/blobs/"); ok {
+		r.blobGets.Add(1)
+
+		body, found := r.blobs[digest.Digest(d)]
+		if !found {
+			w.WriteHeader(http.StatusNotFound)
+
+			return
+		}
+
+		_, _ = w.Write(body)
+
+		return
+	}
+
+	w.WriteHeader(http.StatusOK) // The /v2/ ping.
+}
+
+func (r *testRegistry) add(repoTag, mediaType string, body []byte) {
+	r.manifests[repoTag] = body
+	r.mediaType[repoTag] = mediaType
+}
+
+// sourceTarGz is a git archive in small: a pax global header, a folder and two files.
+func sourceTarGz(t *testing.T) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Typeflag:   tar.TypeXGlobalHeader,
+		Name:       "pax_global_header",
+		PAXRecords: map[string]string{"comment": "c42a2b6c"},
+		Format:     tar.FormatPAX,
+	}))
+
+	require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "templates/", Mode: 0o755}))
+
+	for name, body := range map[string]string{"kfd.yaml": "version: v1.36.1\n", "templates/a.tpl": "a"} {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body))}))
+		_, err := tw.Write([]byte(body))
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+
+	return buf.Bytes()
+}
+
+func manifest(t *testing.T, artifactType string, layers ...ocispec.Descriptor) []byte {
+	t.Helper()
+
+	m := ocispec.Manifest{
+		MediaType:    ocispec.MediaTypeImageManifest,
+		ArtifactType: artifactType,
+		Config:       ocispec.DescriptorEmptyJSON,
+		Layers:       layers,
+	}
+	m.SchemaVersion = 2
+
+	b, err := json.Marshal(m)
+	require.NoError(t, err)
+
+	return b
+}
+
+func newTestRegistry(t *testing.T) (*testRegistry, string) {
+	t.Helper()
+
+	reg := &testRegistry{
+		manifests: map[string][]byte{},
+		mediaType: map[string]string{},
+		blobs:     map[digest.Digest][]byte{},
+	}
+
+	layer := sourceTarGz(t)
+	layerDesc := ocispec.Descriptor{
+		MediaType: SourceLayerMediaType,
+		Digest:    digest.FromBytes(layer),
+		Size:      int64(len(layer)),
+	}
+	reg.blobs[layerDesc.Digest] = layer
+
+	raw := []byte("raw")
+	rawDesc := ocispec.Descriptor{
+		MediaType: "application/vnd.sighup.sysext.v1.raw",
+		Digest:    digest.FromBytes(raw),
+		Size:      int64(len(raw)),
+	}
+
+	reg.add("sd/distribution:v1.36.1", ocispec.MediaTypeImageManifest, manifest(t, distributionType, layerDesc))
+	reg.add("sd/sysext/etcd:v3.6.17", ocispec.MediaTypeImageManifest,
+		manifest(t, "application/vnd.sighup.sysext.v1", rawDesc))
+	reg.add("sd/bad-layer:v1", ocispec.MediaTypeImageManifest, manifest(t, distributionType, rawDesc))
+	reg.add("sd/two-layers:v1", ocispec.MediaTypeImageManifest,
+		manifest(t, distributionType, layerDesc, layerDesc))
+	reg.add("sd/index:v1", ocispec.MediaTypeImageIndex,
+		[]byte(`{"schemaVersion":2,"mediaType":"`+ocispec.MediaTypeImageIndex+`","manifests":[]}`))
+
+	srv := httptest.NewServer(reg)
+	t.Cleanup(srv.Close)
+
+	return reg, strings.TrimPrefix(srv.URL, "http://")
+}
+
+func ociGet(t *testing.T, host, ref, cacheDir, dst string) error {
+	t.Helper()
+
+	g := &OCIGetter{CacheDir: cacheDir, PlainHTTP: true}
+	g.SetClient(&gogetter.Client{Ctx: context.Background()})
+
+	u, err := url.Parse("oci://" + host + "/" + ref)
+	require.NoError(t, err)
+
+	return g.Get(dst, u)
+}
+
+func TestOCIGetterExtractsSourceArtifact(t *testing.T) {
+	t.Parallel()
+
+	reg, host := newTestRegistry(t)
+	cacheDir := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "data")
+
+	// A file from an older download must not stay.
+	require.NoError(t, os.MkdirAll(dst, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dst, "stale"), nil, 0o600))
+
+	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, dst))
+
+	kfd, err := os.ReadFile(filepath.Join(dst, "kfd.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, "version: v1.36.1\n", string(kfd))
+	assert.FileExists(t, filepath.Join(dst, "templates", "a.tpl"))
+	assert.NoFileExists(t, filepath.Join(dst, "stale"))
+	assert.NoFileExists(t, filepath.Join(dst, "pax_global_header"))
+	assert.Equal(t, int32(1), reg.blobGets.Load())
+
+	// The second pull reads the layer from the store.
+	dst2 := filepath.Join(t.TempDir(), "data")
+	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, dst2))
+	assert.FileExists(t, filepath.Join(dst2, "kfd.yaml"))
+	assert.Equal(t, int32(1), reg.blobGets.Load(), "the second pull must not download the layer")
+}
+
+func TestOCIGetterReplacesDamagedBlob(t *testing.T) {
+	t.Parallel()
+
+	reg, host := newTestRegistry(t)
+	cacheDir := t.TempDir()
+
+	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, filepath.Join(t.TempDir(), "data")))
+
+	damaged := 0
+
+	for d, b := range reg.blobs {
+		p := filepath.Join(cacheDir, "blobs", d.Algorithm().String(), d.Encoded())
+		// The store writes read-only blobs.
+		if err := os.Remove(p); err == nil {
+			require.NoError(t, os.WriteFile(p, make([]byte, len(b)), 0o600))
+
+			damaged++
+		}
+	}
+
+	require.Equal(t, 1, damaged)
+
+	dst := filepath.Join(t.TempDir(), "data")
+	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, dst))
+	assert.FileExists(t, filepath.Join(dst, "kfd.yaml"))
+	assert.Equal(t, int32(2), reg.blobGets.Load(), "the damaged layer must be downloaded again")
+}
+
+func TestOCIGetterWithoutCache(t *testing.T) {
+	t.Parallel()
+
+	reg, host := newTestRegistry(t)
+
+	for range 2 {
+		require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", "", filepath.Join(t.TempDir(), "data")))
+	}
+
+	assert.Equal(t, int32(2), reg.blobGets.Load())
+}
+
+func TestOCIGetterRefusesOtherArtifacts(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		ref     string
+		wantErr string
+	}{
+		{"sd/sysext/etcd:v3.6.17", `artifactType "application/vnd.sighup.sysext.v1"`},
+		{"sd/bad-layer:v1", "[application/vnd.sighup.sysext.v1.raw]"},
+		{"sd/two-layers:v1", "must have one " + SourceLayerMediaType + " layer"},
+		{"sd/index:v1", "has media type " + ocispec.MediaTypeImageIndex},
+		{"sd/distribution:v0.0.0", "cannot get the manifest"},
+		{"sd/distribution", "has no tag or digest"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.ref, func(t *testing.T) {
+			t.Parallel()
+
+			reg, host := newTestRegistry(t)
+
+			err := ociGet(t, host, tc.ref, t.TempDir(), filepath.Join(t.TempDir(), "data"))
+			require.ErrorIs(t, err, ErrOCI)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			assert.Equal(t, int32(0), reg.blobGets.Load(), "a refused artifact must not download a layer")
+		})
+	}
+}
+
+func TestOCIGetterFailsFast(t *testing.T) {
+	t.Parallel()
+
+	reg, host := newTestRegistry(t)
+	reg.status = http.StatusServiceUnavailable
+
+	start := time.Now()
+	err := ociGet(t, host, "sd/distribution:v1.36.1", "", filepath.Join(t.TempDir(), "data"))
+
+	require.ErrorIs(t, err, ErrOCI)
+	assert.Less(t, time.Since(start), 15*time.Second)
+}
+
+func TestOCIGetterGetFileIsRefused(t *testing.T) {
+	t.Parallel()
+
+	u, err := url.Parse("oci://registry.sighup.io/sd/sysext/etcd:v3.6.17")
+	require.NoError(t, err)
+
+	require.ErrorIs(t, new(OCIGetter).GetFile(t.TempDir(), u), ErrOCI)
+}

@@ -21,16 +21,49 @@ import (
 	"github.com/sighupio/furyctl/internal/apis/config"
 	idist "github.com/sighupio/furyctl/internal/distribution"
 	"github.com/sighupio/furyctl/internal/git"
+	"github.com/sighupio/furyctl/internal/semver"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	netx "github.com/sighupio/furyctl/pkg/x/net"
 	yamlx "github.com/sighupio/furyctl/pkg/x/yaml"
 )
 
-const DefaultBaseURL = "git::%s/fury-distribution?ref=%s&depth=1"
+const (
+	DefaultBaseURL = "git::%s/fury-distribution?ref=%s&depth=1"
+
+	// SourcesGit is the default value of --sources.
+	SourcesGit = "git"
+	// SourcesOCI is the value of --sources that reads the SD artifacts from gogetterx.OCIRegistry.
+	SourcesOCI = "oci"
+)
+
+// OCIRef gives oci://registry.sighup.io/sd/<repo>:<version> when sources is oci and version is semver.
+// Any other version, for example a branch, keeps git.
+func OCIRef(sources, repo, version string) (string, bool) {
+	if sources != SourcesOCI {
+		return "", false
+	}
+
+	if _, err := semver.NewVersion(version); err != nil {
+		return "", false
+	}
+
+	return fmt.Sprintf("oci://%s/sd/%s:%s", gogetterx.OCIRegistry, repo, version), true
+}
+
+// OCIError adds the source rule and the solution to the error of an OCI download.
+func OCIError(err error) error {
+	return fmt.Errorf("%w. With sources oci, furyctl reads the SD artifacts from %s/sd and does not use git. "+
+		"To use git, set sources to git with --sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES",
+		err, gogetterx.OCIRegistry)
+}
 
 var (
+	// Sources is the value of --sources. The root command sets it one time at start, as execx.LogDir.
+	Sources = SourcesGit //nolint:gochecknoglobals // See above.
+
 	ErrCannotDownloadDistribution = errors.New("cannot download distribution")
 	ErrChangingFilePermissions    = errors.New("error changing file permissions")
 	ErrCreatingTempDir            = errors.New("error creating temp dir")
@@ -104,6 +137,11 @@ func (d *Downloader) Download(
 
 	result, err := d.DoDownload(distroLocation, minimalConf)
 	if err != nil {
+		// A failed OCI download writes nothing to the cache, so the cache stays.
+		if errors.Is(err, gogetterx.ErrOCI) {
+			return result, err
+		}
+
 		if errClear := d.client.Clear(); errClear != nil {
 			logrus.Error(errClear)
 
@@ -129,6 +167,12 @@ func (d *Downloader) DoDownload(
 
 	if distroLocation == "" {
 		url = fmt.Sprintf(DefaultBaseURL, protocol, minimalConf.Spec.DistributionVersion)
+
+		if ref, ok := OCIRef(Sources, "distribution", minimalConf.Spec.DistributionVersion); ok {
+			logrus.Infof("Downloading distribution %s from %s", minimalConf.Spec.DistributionVersion, ref)
+
+			url = ref
+		}
 	}
 
 	if strings.HasPrefix(url, ".") {
@@ -159,6 +203,10 @@ func (d *Downloader) DoDownload(
 	}
 
 	if err := client.Download(src, dst); err != nil {
+		if distroLocation == "" && strings.HasPrefix(src, "oci://") {
+			return DownloadResult{}, OCIError(err)
+		}
+
 		if errors.Is(err, netx.ErrDownloadOptionsExhausted) {
 			if distroLocation == "" {
 				msg := "try another version from the official repository"

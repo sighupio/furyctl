@@ -158,6 +158,16 @@ func (dd *Downloader) DownloadAll(kfd config.KFD, kind string) ([]error, []strin
 	}
 }
 
+// moduleOCIRef gives the OCI source of a module. The registry path uses the kfd.yaml key, except opa, which is
+// published as policy.
+func moduleOCIRef(sources, name, version string) (string, bool) {
+	if name == "opa" {
+		name = "policy"
+	}
+
+	return dist.OCIRef(sources, "modules/"+name, version)
+}
+
 func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) error {
 	modulePrefixes := []string{"kubernetes-fury", "fury-kubernetes", "module"}
 	modules := kfd.Modules
@@ -200,10 +210,26 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				return
 			}
 
+			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
+
+			// The OCI path skips the GitHub probe below.
+			if src, ok := moduleOCIRef(dist.Sources, name, version); ok {
+				logrus.Infof("Downloading module %s %s from %s", name, version, src)
+
+				if err := dd.client.Download(src, dst); err != nil {
+					// Do not leave an older or a partial module for --skip-deps-download.
+					if rmErr := os.RemoveAll(dst); rmErr != nil {
+						logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
+					}
+
+					errCh <- fmt.Errorf("%w '%s': %w", ErrDownloadingModule, name, dist.OCIError(err))
+				}
+
+				return
+			}
+
 			errs := []error{}
 			retries := map[string]int{}
-
-			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
 
 			for _, prefix := range modulePrefixes {
 				src := fmt.Sprintf("git::%s/%s-%s?ref=%s&depth=1", gitPrefix, prefix, name, version)
@@ -329,7 +355,23 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 			src = fmt.Sprintf("git::%s/fury-kubernetes-on-premises?ref=%s&depth=1", gitPrefix, version)
 		}
 
+		ociSrc, isOCI := dist.OCIRef(dist.Sources, "installers/"+name, version)
+		if isOCI {
+			logrus.Infof("Downloading installer %s %s from %s", name, version, ociSrc)
+
+			src = ociSrc
+		}
+
 		if err := dd.client.Download(src, dst); err != nil {
+			if isOCI {
+				// Do not leave an older or a partial installer for --skip-deps-download.
+				if rmErr := os.RemoveAll(dst); rmErr != nil {
+					logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
+				}
+
+				return fmt.Errorf("%w '%s': %w", dist.ErrDownloadingFolder, name, dist.OCIError(err))
+			}
+
 			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err)
 		}
 

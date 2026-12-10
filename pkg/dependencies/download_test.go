@@ -151,3 +151,28 @@ func Test_materializeToolThroughSymlinkedBinPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, filepath.IsAbs(target), "expected a relative link, got %q", target)
 }
+
+func TestModuleOCIRef(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, sources, module, version, want string
+		wantOK                               bool
+	}{
+		{"git sources", "git", "auth", "v0.9.0", "", false},
+		{"semver module", "oci", "auth", "v0.9.0", "oci://registry.sighup.io/sd/modules/auth:v0.9.0", true},
+		{"opa is policy", "oci", "opa", "v1.19.0", "oci://registry.sighup.io/sd/modules/policy:v1.19.0", true},
+		{"rc tag", "oci", "ingress", "v5.3.0-rc.2", "oci://registry.sighup.io/sd/modules/ingress:v5.3.0-rc.2", true},
+		{"branch keeps git", "oci", "networking", "main", "", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := moduleOCIRef(tc.sources, tc.module, tc.version)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

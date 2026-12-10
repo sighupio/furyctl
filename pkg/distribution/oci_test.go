@@ -1,0 +1,50 @@
+// Copyright (c) 2017-present SIGHUP s.r.l All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build unit
+
+package distribution_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	dist "github.com/sighupio/furyctl/pkg/distribution"
+)
+
+func TestOCIRef(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, sources, version, want string
+		wantOK                       bool
+	}{
+		{"git sources", dist.SourcesGit, "v1.36.1", "", false},
+		{"semver", dist.SourcesOCI, "v1.36.1", "oci://registry.sighup.io/sd/distribution:v1.36.1", true},
+		{"rc tag", dist.SourcesOCI, "v1.35.3-rc.0", "oci://registry.sighup.io/sd/distribution:v1.35.3-rc.0", true},
+		{"branch keeps git", dist.SourcesOCI, "feat/release-v1.35.3", "", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := dist.OCIRef(tc.sources, "distribution", tc.version)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestOCIErrorKeepsCauseAndGivesSolution(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("not found")
+	err := dist.OCIError(cause)
+
+	assert.ErrorIs(t, err, cause)
+	assert.Contains(t, err.Error(), "set sources to git")
+}

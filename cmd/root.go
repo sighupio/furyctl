@@ -22,8 +22,10 @@ import (
 	"github.com/sighupio/furyctl/internal/flags"
 	"github.com/sighupio/furyctl/internal/git"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	logrusx "github.com/sighupio/furyctl/internal/x/logrus"
+	dist "github.com/sighupio/furyctl/pkg/distribution"
 )
 
 type rootConfig struct {
@@ -120,6 +122,16 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				viper.Set("outdir", outDir)
 
 				execx.LogDir = filepath.Join(outDir, ".furyctl", "logs")
+				gogetterx.OCICacheDir = filepath.Join(outDir, ".furyctl", "oci-cache")
+
+				switch sources := viper.GetString("sources"); sources {
+				case dist.SourcesGit, dist.SourcesOCI:
+					dist.Sources = sources
+
+				default:
+					logrus.Fatalf("invalid sources %q (--sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES): "+
+						"options are %s, %s", sources, dist.SourcesGit, dist.SourcesOCI)
+				}
 
 				// Configure the logging options. Set the logging target (stdout or a file).
 				// Note that we can't move this upper because we depend on calculating the workdir and outdir first.
@@ -233,6 +245,15 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 	if err := rootCmd.RegisterFlagCompletionFunc("git-protocol", git.ProtocolFlagCompletion); err != nil {
 		logrus.Fatalf("error while registering flag completion: %v", err)
 	}
+
+	rootCmd.PersistentFlags().String(
+		"sources",
+		dist.SourcesGit,
+		"Where to download the SD distribution, modules and installers from. Options are: "+dist.SourcesGit+", "+
+			dist.SourcesOCI+". BETA: "+dist.SourcesOCI+" reads the versions of kfd.yaml from "+gogetterx.OCIRegistry+
+			"/sd, for the SD versions published there. A branch keeps git, and --distro-location wins for the "+
+			"distribution. The tools, the sysexts and the Flatcar files do not change",
+	)
 
 	rootCmd.PersistentFlags().BoolP(
 		"https",

@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sighupio/furyctl/internal/git"
 	"github.com/sighupio/furyctl/internal/semver"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 )
@@ -44,6 +46,10 @@ var (
 // cached branch therefore stays stale for ever: a push to that branch is invisible
 // to every later run. Only an immutable ref is safe to serve from the cache.
 func immutableRef(src string) bool {
+	if rest, ok := strings.CutPrefix(src, "oci://"); ok {
+		return immutableOCIRef(rest)
+	}
+
 	match := refRegexp.FindStringSubmatch(src)
 	if match == nil || match[1] == "" {
 		// No ref means the default branch, which moves.
@@ -57,6 +63,29 @@ func immutableRef(src string) bool {
 	}
 
 	return commitSHARegexp.MatchString(ref)
+}
+
+// immutableOCIRef applies the git rule to <registry>/<repository>:<tag> and <registry>/<repository>@<digest>.
+// A digest is immutable. A semver tag is immutable only on the SD registry, where Harbor tag immutability
+// guarantees it: a mirror can push a tag again.
+func immutableOCIRef(ref string) bool {
+	if strings.Contains(ref, "@") {
+		return true
+	}
+
+	repo, ok := strings.CutPrefix(ref, gogetterx.OCIRegistry+"/")
+	if !ok {
+		return false
+	}
+
+	_, tag, ok := strings.Cut(repo, ":")
+	if !ok {
+		return false
+	}
+
+	_, err := semver.NewVersion(tag)
+
+	return err == nil
 }
 
 type Client interface {
