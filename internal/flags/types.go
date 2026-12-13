@@ -161,6 +161,7 @@ func GetSupportedFlags() SupportedFlags {
 			"forceExtract":       FlagTypeBool,
 			"binPath":            FlagTypeString,
 			"distroLocation":     FlagTypeString,
+			"distroPatches":      FlagTypeString,
 			"skipDepsDownload":   FlagTypeBool,
 			"skipDepsValidation": FlagTypeBool,
 		},

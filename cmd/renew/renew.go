@@ -55,6 +55,7 @@ func newRenewer() (cluster.Renewer, error) {
 	furyctlPath := viper.GetString("config")
 	outDir := viper.GetString("outdir")
 	distroLocation := viper.GetString("distro-location")
+	distroPatchesLocation := viper.GetString("distro-patches")
 	gitProtocol := viper.GetString("git-protocol")
 	skipDepsDownload := viper.GetBool("skip-deps-download")
 	skipDepsValidation := viper.GetBool("skip-deps-validation")
@@ -71,6 +72,13 @@ func newRenewer() (cluster.Renewer, error) {
 		binPath, err = filepath.Abs(binPath)
 		if err != nil {
 			return nil, fmt.Errorf("error while getting absolute path for bin folder: %w", err)
+		}
+	}
+
+	if distroPatchesLocation != "" {
+		distroPatchesLocation, err = filepath.Abs(distroPatchesLocation)
+		if err != nil {
+			return nil, fmt.Errorf("error while getting absolute path of distro patches location: %w", err)
 		}
 	}
 
@@ -91,9 +99,9 @@ func newRenewer() (cluster.Renewer, error) {
 	client := netx.NewGoGetterClient()
 
 	if distroLocation == "" {
-		distrodl = dist.NewCachingDownloader(client, outDir, typedGitProtocol, "")
+		distrodl = dist.NewCachingDownloader(client, outDir, typedGitProtocol, distroPatchesLocation)
 	} else {
-		distrodl = dist.NewDownloader(client, typedGitProtocol, "")
+		distrodl = dist.NewDownloader(client, typedGitProtocol, distroPatchesLocation)
 	}
 
 	// Validate base requirements.
@@ -197,6 +205,17 @@ func registerFlags(cmd *cobra.Command) {
 			"It can either be a local path (eg: /path/to/distribution) or "+
 			"a remote URL (eg: git::git@github.com:sighupio/distribution?depth=1&ref=BRANCH_NAME). "+
 			"Any format supported by hashicorp/go-getter can be used",
+	)
+
+	cmd.Flags().String(
+		"distro-patches",
+		"",
+		"Location where the distribution's user-made patches can be downloaded from. "+
+			"This can be either a local path (eg: /path/to/distro-patches) or "+
+			"a remote URL (eg: git::git@github.com:your-org/distro-patches?depth=1&ref=BRANCH_NAME). "+
+			"Any format supported by hashicorp/go-getter can be used."+
+			" Patches within this location must be in a folder named after the distribution version (eg: v1.29.0) and "+
+			"must have the same structure as the distribution's repository",
 	)
 
 	cmd.Flags().Bool(

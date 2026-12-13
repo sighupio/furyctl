@@ -421,6 +421,7 @@ thus it cannot read flags from one: it stops when the file is already present.
 **Renew Command:**
 - `binPath` (string) - Binary path
 - `distroLocation` (string) - Distribution location
+- `distroPatches` (string) - Distribution patches location
 - `skipDepsDownload` (bool) - Skip dependencies download
 - `skipDepsValidation` (bool) - Skip dependencies validation
 - `airgapBundle` (string) - Air-gapped bundle path
