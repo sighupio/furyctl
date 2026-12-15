@@ -13,6 +13,8 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/sighupio/furyctl/internal/apis/config"
+	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/public"
 	"github.com/sighupio/furyctl/internal/cluster"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
@@ -32,10 +34,10 @@ func ociAssetsDir(phasePath, installerVersion string) string {
 
 	dir := filepath.Join(phasePath, "..", cluster.OperationPhaseInfrastructure, "server", "assets")
 	if abs, err := filepath.Abs(dir); err == nil {
-		return abs
+		dir = abs
 	}
 
-	return filepath.Clean(dir)
+	return dir
 }
 
 // nodesPullUpgradeAssets tells whether the upgrade roles pull the sysext and Flatcar files on each node with
@@ -113,10 +115,21 @@ func pull(ref, arch, sha256Hex, dst string) error {
 	return nil
 }
 
-// downloadUpgradeAssets downloads the files that the upgrade roles copy to the nodes: the sysexts and the Flatcar
-// update payload of each architecture. A file that is already there with its sha256 is not downloaded again.
-func downloadUpgradeAssets(assetsDir string, a assets, architectures []string) error {
-	for _, arch := range architectures {
+// downloadUpgradeAssets downloads the files that the upgrade roles copy to the nodes, when furyctl gets them from the
+// SD registry: the sysexts and the Flatcar update payload of each architecture of the nodes. A file that is already
+// there with its sha256 is not downloaded again, so the second phase of an upgrade downloads nothing.
+func downloadUpgradeAssets(phasePath string, kfd config.KFD, nodes []public.SpecInfrastructureNode) error {
+	assetsDir := ociAssetsDir(phasePath, kfd.Kubernetes.Immutable.Installer)
+	if assetsDir == "" || nodesPullUpgradeAssets() {
+		return nil
+	}
+
+	a, err := selectImmutableAssets(phasePath, kfd.Kubernetes.Immutable.Version)
+	if err != nil {
+		return fmt.Errorf("error getting immutable assets: %w", err)
+	}
+
+	for _, arch := range usedArchitectures(nodes) {
 		logrus.Infof("Downloading the sysext and Flatcar %s update files for %s...", a.Flatcar.Version, arch)
 
 		for _, pkg := range a.Sysext {

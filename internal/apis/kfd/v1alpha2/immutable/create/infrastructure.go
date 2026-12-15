@@ -138,7 +138,7 @@ func (i *Infrastructure) Exec(_ string, upgradeState *upgrade.State) error {
 			return err
 		}
 
-		if err := i.downloadUpgradeAssets(); err != nil {
+		if err := downloadUpgradeAssets(i.Path, i.kfdManifest, i.furyctlConf.Spec.Infrastructure.Nodes); err != nil {
 			return err
 		}
 
@@ -161,7 +161,7 @@ func (i *Infrastructure) Exec(_ string, upgradeState *upgrade.State) error {
 			return err
 		}
 
-		if err := i.downloadUpgradeAssets(); err != nil {
+		if err := downloadUpgradeAssets(i.Path, i.kfdManifest, i.furyctlConf.Spec.Infrastructure.Nodes); err != nil {
 			return err
 		}
 
@@ -209,22 +209,6 @@ func (i *Infrastructure) SetUpgrade(upgradeEnabled bool) {
 // already runs does not boot again, so the server waits for nothing and nothing reads the assets.
 func (i *Infrastructure) SetSkipBootWait(skip bool) {
 	i.skipBootWait = skip
-}
-
-// downloadUpgradeAssets downloads the files that the load balancer upgrade copies to the nodes, when they come from
-// the SD registry. The kubernetes phase finds them in the same folder.
-func (i *Infrastructure) downloadUpgradeAssets() error {
-	dir := ociAssetsDir(i.Path, i.kfdManifest.Kubernetes.Immutable.Installer)
-	if dir == "" || nodesPullUpgradeAssets() {
-		return nil
-	}
-
-	a, err := selectImmutableAssets(i.Path, i.kfdManifest.Kubernetes.Immutable.Version)
-	if err != nil {
-		return fmt.Errorf("error getting immutable assets: %w", err)
-	}
-
-	return downloadUpgradeAssets(dir, a, i.extractUsedArchitectures())
 }
 
 // ansibleTemplatesPath gives the folder of the infrastructure ansible templates of the
