@@ -12,6 +12,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -302,4 +303,93 @@ func TestOCIGetterGetFileIsRefused(t *testing.T) {
 	require.NoError(t, err)
 
 	require.ErrorIs(t, new(OCIGetter).GetFile(t.TempDir(), u), ErrOCI)
+}
+
+// addSysext adds an image index with one manifest for each architecture. Each layer is the file itself.
+func addSysext(t *testing.T, reg *testRegistry, repoTag string, files map[string][]byte) {
+	t.Helper()
+
+	repo, _, _ := strings.Cut(repoTag, ":")
+	idx := ocispec.Index{MediaType: ocispec.MediaTypeImageIndex}
+	idx.SchemaVersion = 2
+
+	for arch, body := range files {
+		layer := ocispec.Descriptor{
+			MediaType: "application/vnd.sighup.sysext.v1.raw",
+			Digest:    digest.FromBytes(body),
+			Size:      int64(len(body)),
+			// The title has the file name that furyctl gives to the file, as in the push plugin.
+			Annotations: map[string]string{ocispec.AnnotationTitle: "etcd-v3.6.16-" + arch + ".raw"},
+		}
+		reg.blobs[layer.Digest] = body
+
+		m := manifest(t, "application/vnd.sighup.sysext.v1", layer)
+		d := digest.FromBytes(m)
+		reg.add(repo+":"+d.String(), ocispec.MediaTypeImageManifest, m)
+
+		idx.Manifests = append(idx.Manifests, ocispec.Descriptor{
+			MediaType: ocispec.MediaTypeImageManifest,
+			Digest:    d,
+			Size:      int64(len(m)),
+			Platform:  &ocispec.Platform{OS: "linux", Architecture: arch},
+		})
+	}
+
+	b, err := json.Marshal(idx)
+	require.NoError(t, err)
+	reg.add(repoTag, ocispec.MediaTypeImageIndex, b)
+}
+
+type countingTracker struct{ total int64 }
+
+func (c *countingTracker) TrackProgress(_ string, _, total int64, rc io.ReadCloser) io.ReadCloser {
+	c.total = total
+
+	return rc
+}
+
+func TestPullFile(t *testing.T) {
+	t.Parallel()
+
+	reg, host := newTestRegistry(t)
+	arm, amd := []byte("arm64 raw"), []byte("amd64 raw")
+	addSysext(t, reg, "sd/sysext/etcd:v3.6.16", map[string][]byte{"arm64": arm, "amd64": amd})
+
+	ref := host + "/sd/sysext/etcd:v3.6.16"
+	dst := filepath.Join(t.TempDir(), "extensions", "etcd-v3.6.16-arm64.raw")
+	pin := digest.FromBytes(arm).Encoded()
+
+	progress := &countingTracker{}
+	require.NoError(t, PullFile(context.Background(), ref, "arm64", pin, dst, true, progress))
+	assert.Equal(t, int64(len(arm)), progress.total, "the tracker gets the layer size")
+
+	got, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, arm, got)
+	assert.Equal(t, int32(1), reg.blobGets.Load())
+
+	// A file with the pinned sha256 is not downloaded again.
+	require.NoError(t, PullFile(context.Background(), ref, "arm64", pin, dst, true, nil))
+	assert.Equal(t, int32(1), reg.blobGets.Load())
+
+	// A file with another sha256 is replaced.
+	require.NoError(t, os.WriteFile(dst, []byte("old"), 0o644))
+	require.NoError(t, PullFile(context.Background(), ref, "arm64", pin, dst, true, nil))
+	got, err = os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, arm, got)
+
+	// The pin of the other architecture is not in the arm64 manifest.
+	err = PullFile(context.Background(), ref, "arm64", digest.FromBytes(amd).Encoded(),
+		filepath.Join(t.TempDir(), "x.raw"), true, nil)
+	require.ErrorIs(t, err, ErrOCI)
+	assert.Contains(t, err.Error(), "has no layer with the sha256")
+
+	// Without a pin, the title selects the layer, and the file is downloaded again.
+	require.NoError(t, PullFile(context.Background(), ref, "arm64", "", dst, true, nil))
+	assert.Equal(t, int32(3), reg.blobGets.Load())
+
+	err = PullFile(context.Background(), ref, "arm64", "", filepath.Join(t.TempDir(), "x.raw"), true, nil)
+	require.ErrorIs(t, err, ErrOCI)
+	assert.Contains(t, err.Error(), "has no layer with the title x.raw")
 }

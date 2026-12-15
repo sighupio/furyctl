@@ -112,6 +112,8 @@ type flatcarArch struct {
 	Kernel flatcarArtifact `yaml:"kernel"`
 	Initrd flatcarArtifact `yaml:"initrd"`
 	Image  flatcarArtifact `yaml:"image"`
+	// Signature is the image .sig that flatcar-install checks. Installers before it have no entry.
+	Signature flatcarArtifact `yaml:"signature"`
 	// Update is the update payload that the os-upgrade role stages with flatcar-update.
 	Update flatcarArtifact `yaml:"update"`
 }
@@ -129,6 +131,8 @@ type assetDownloader struct {
 	client         netx.Client
 	goGetterClient *netx.GoGetterClient // Direct reference to go-getter for file-specific downloads.
 	assetsPath     string
+	// Read the files from the SD registry instead of their URLs (see ociAssetsDir).
+	oci bool
 }
 
 // rawNodesByHostname indexes the nodes from an already-parsed furyctl.yaml (as an
@@ -630,12 +634,13 @@ func (i *Infrastructure) generateNodeIgnition(node public.SpecInfrastructureNode
 
 // Analyze nodes and returns unique architectures, in the order the nodes declare them.
 func (i *Infrastructure) extractUsedArchitectures() []string {
-	architectures := lo.Uniq(lo.Map(
-		i.furyctlConf.Spec.Infrastructure.Nodes,
-		func(node public.SpecInfrastructureNode, _ int) string {
-			return string(node.Arch)
-		},
-	))
+	return usedArchitectures(i.furyctlConf.Spec.Infrastructure.Nodes)
+}
+
+func usedArchitectures(nodes []public.SpecInfrastructureNode) []string {
+	architectures := lo.Uniq(lo.Map(nodes, func(node public.SpecInfrastructureNode, _ int) string {
+		return string(node.Arch)
+	}))
 
 	logrus.Debugf("Detected architectures in cluster: %v", architectures)
 
@@ -669,6 +674,7 @@ func (i *Infrastructure) downloadAssets(usedArchitectures []string) error {
 		client:         cachedClient,
 		goGetterClient: httpClient, // Keep reference to unwrapped client for file-specific downloads.
 		assetsPath:     filepath.Join(i.Path, "server", "assets"),
+		oci:            ociAssetsDir(i.Path, i.kfdManifest.Kubernetes.Immutable.Installer) != "",
 	}
 
 	// Download Flatcar artifacts by architecture.
@@ -739,6 +745,7 @@ func (i *Infrastructure) generateNodeBootFile(node public.SpecInfrastructureNode
 }
 
 // Downloads kernel, initrd, and image for each architecture.
+// With downloader.oci, the boot files come from sd/flatcar/boot.
 func (*Infrastructure) downloadFlatcarArtifacts(
 	downloader *assetDownloader,
 	flatcar flatcarRelease,
@@ -759,6 +766,11 @@ func (*Infrastructure) downloadFlatcarArtifacts(
 			return fmt.Errorf("error creating directory %s: %w", flatcarDir, err)
 		}
 
+		sig := archInfo.Signature
+		if sig.Filename == "" {
+			sig = flatcarArtifact{Filename: archInfo.Image.Filename + ".sig", URL: archInfo.Image.URL + ".sig"}
+		}
+
 		for _, a := range []struct {
 			name     string
 			artifact flatcarArtifact
@@ -766,11 +778,28 @@ func (*Infrastructure) downloadFlatcarArtifacts(
 			{"kernel", archInfo.Kernel},
 			{"initrd", archInfo.Initrd},
 			{"image", archInfo.Image},
-			{"image signature", flatcarArtifact{
-				Filename: archInfo.Image.Filename + ".sig",
-				URL:      archInfo.Image.URL + ".sig",
-			}},
+			{"image signature", sig},
 		} {
+			dst := filepath.Join(flatcarDir, a.artifact.Filename)
+
+			// The signature needs no pin: flatcar-install checks it with the Flatcar key. Without a pin, it is
+			// the layer with its file name.
+			if downloader.oci && a.name == "image signature" {
+				if err := pullSignature(flatcar.Version, arch, a.artifact, dst); err != nil {
+					return err
+				}
+
+				continue
+			}
+
+			if downloader.oci && a.artifact.SHA256 != "" {
+				if err := pullFlatcar("boot", flatcar.Version, arch, a.artifact, dst); err != nil {
+					return err
+				}
+
+				continue
+			}
+
 			if err := downloadFlatcarArtifact(downloader, flatcarDir, arch, a.name, a.artifact); err != nil {
 				return err
 			}
@@ -813,13 +842,12 @@ func downloadFlatcarArtifact(downloader *assetDownloader, dir, arch, name string
 }
 
 // Download systemd-sysext packages for each architecture.
+// With downloader.oci, the packages come from sd/sysext.
 func (*Infrastructure) downloadSysextPackages(
 	downloader *assetDownloader,
 	sysextPackages []sysextPackage,
 	architectures []string,
 ) error {
-	extensionsDir := filepath.Join(downloader.assetsPath, "extensions")
-
 	for _, pkg := range sysextPackages {
 		logrus.Infof("Downloading %s sysext package %s...", pkg.Name, pkg.Version)
 		statusx.Working(fmt.Sprintf("Downloading the %s sysext package %s", pkg.Name, pkg.Version), -1)
@@ -832,9 +860,16 @@ func (*Infrastructure) downloadSysextPackages(
 				continue
 			}
 
-			// Naming convention: {name}-{version}-{arch}.raw.
-			filename := fmt.Sprintf("%s-%s-%s.raw", pkg.Name, pkg.Version, arch)
-			destPath := filepath.Join(extensionsDir, filename)
+			destPath := sysextFile(downloader.assetsPath, pkg, arch)
+			filename := filepath.Base(destPath)
+
+			if downloader.oci {
+				if err := pullSysext(pkg, arch, destPath); err != nil {
+					return err
+				}
+
+				continue
+			}
 
 			if err := downloader.goGetterClient.DownloadWithMode(
 				archInfo.URL,

@@ -7,6 +7,7 @@
 package netx_test
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -40,4 +41,20 @@ func TestGoGetterClientDownloadsOCIArtifact(t *testing.T) {
 		require.ErrorIs(t, err, gogetterx.ErrOCI)
 		assert.Contains(t, err.Error(), "not a source artifact")
 	})
+}
+
+// The etcd sysext of installer v1.36.5-rev.1, with its pin in immutable.yaml.
+func TestPullFileFromRegistry(t *testing.T) {
+	t.Parallel()
+
+	for arch, pin := range map[string]string{
+		"arm64": "af420ab5a3470b4022a7c5c72019f65190c2b818b80646099c43e2b6d998fb1a",
+		"amd64": "e4b664b024e0a1ddef879189ff1862704c96a6c135afb560ae785f2904764085",
+	} {
+		dst := filepath.Join(t.TempDir(), "etcd-v3.6.16-"+arch+".raw")
+
+		require.NoError(t, gogetterx.PullFile(context.Background(), "registry.sighup.io/sd/sysext/etcd:v3.6.16", arch,
+			pin, dst, false, netx.NewProgressTracker()), arch)
+		assert.FileExists(t, dst)
+	}
 }

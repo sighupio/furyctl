@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hashicorp/go-getter"
 	"github.com/sirupsen/logrus"
 
 	execx "github.com/sighupio/furyctl/internal/x/exec"
@@ -58,6 +59,11 @@ var (
 		}
 	}
 )
+
+// NewProgressTracker gives the progress report of the HTTP downloads to a downloader that does not use go-getter.
+func NewProgressTracker() getter.ProgressTracker {
+	return newProgressTracker()
+}
 
 // TrackProgress wraps the download stream in a reader that reports progress as it is read.
 func (t *downloadProgressTracker) TrackProgress(

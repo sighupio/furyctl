@@ -99,6 +99,12 @@ func (k *Kubernetes) Exec(startFrom string, upgradeState *upgrade.State) error {
 		return nil
 	}
 
+	if k.upgradeNode != "" || k.upgrade.Enabled {
+		if err := k.downloadUpgradeAssets(); err != nil {
+			return err
+		}
+	}
+
 	if k.upgradeNode != "" {
 		// Exec already called prepare(), so this goes to the runner and not to
 		// UpgradeWorkerNodes.
@@ -142,7 +148,27 @@ func (k *Kubernetes) UpgradeWorkerNodes(
 		return nil
 	}
 
+	if err := k.downloadUpgradeAssets(); err != nil {
+		return err
+	}
+
 	return k.runWorkerUpgradePlaybooks(nodes, onResult)
+}
+
+// downloadUpgradeAssets downloads the files that the node upgrade copies to the nodes, when they come from the SD
+// registry. A file that the infrastructure phase already downloaded is not downloaded again.
+func (k *Kubernetes) downloadUpgradeAssets() error {
+	dir := ociAssetsDir(k.Path, k.kfdManifest.Kubernetes.Immutable.Installer)
+	if dir == "" || nodesPullUpgradeAssets() {
+		return nil
+	}
+
+	a, err := selectImmutableAssets(k.Path, k.kfdManifest.Kubernetes.Immutable.Version)
+	if err != nil {
+		return fmt.Errorf("error getting immutable assets: %w", err)
+	}
+
+	return downloadUpgradeAssets(dir, a, usedArchitectures(k.furyctlConf.Spec.Infrastructure.Nodes))
 }
 
 // runWorkerUpgradePlaybooks upgrades one node for each run of the playbook. The caller
@@ -220,6 +246,8 @@ func (k *Kubernetes) prepare() error {
 	if err != nil {
 		return fmt.Errorf("error building version vars: %w", err)
 	}
+
+	addUpgradeAssetsVars(versionVars, k.Path, k.kfdManifest.Kubernetes.Immutable.Installer)
 
 	mCfg.Data["versions"] = versionVars
 
