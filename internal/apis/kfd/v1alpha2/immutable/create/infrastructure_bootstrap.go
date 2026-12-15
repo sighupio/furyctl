@@ -643,7 +643,14 @@ func (i *Infrastructure) extractUsedArchitectures() []string {
 }
 
 // Download Flatcar boot artifacts and sysext packages for the architectures used in the cluster.
+// Only a booting node reads them, through serveAssets, so the download follows the same skipBootWait gate.
 func (i *Infrastructure) downloadAssets(usedArchitectures []string) error {
+	if i.skipBootWait {
+		logrus.Debug("No node boots, skipping the download of the Flatcar boot artifacts and sysext packages")
+
+		return nil
+	}
+
 	logrus.Info("Downloading Flatcar boot artifacts and sysext packages...")
 
 	assets, err := selectImmutableAssets(i.Path, i.kfdManifest.Kubernetes.Immutable.Version)
@@ -859,7 +866,8 @@ func (*Infrastructure) downloadSysextPackages(
 }
 
 // BootstrapNodes bootstraps Flatcar nodes by:
-// - Downloading the Flatcar image and prepare the assets for the installer defined in immutable.yaml.
+// - Downloading the Flatcar image and prepare the assets for the installer defined in immutable.yaml,
+// only when a node boots.
 // - Starting a server to serve the assets to the installer.
 func (i *Infrastructure) BootstrapNodes() error {
 	logrus.Debug("Bootstrapping nodes...")
