@@ -99,6 +99,7 @@ func GetSupportedFlags() SupportedFlags {
 			"upgradeNode":            FlagTypeString,
 			"airgapBundle":           FlagTypeString,
 			"forceExtract":           FlagTypeBool,
+			"keepOrphanPlugins":      FlagTypeBool,
 		},
 		CommandDelete: {
 			"phase":               FlagTypeString,
