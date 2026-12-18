@@ -158,6 +158,54 @@ func (dd *Downloader) DownloadAll(kfd config.KFD, kind string) ([]error, []strin
 	}
 }
 
+// versionSource gives the source of a module or an installer whose kfd.yaml version is not a ref: a local folder
+// (it starts with /, ./ or ../, relative to the working directory) or a go-getter URL (it has :: or ://).
+func versionSource(version string) (string, bool) {
+	if strings.Contains(version, "::") || strings.Contains(version, "://") {
+		return version, true
+	}
+
+	if !strings.HasPrefix(version, "/") && !strings.HasPrefix(version, "./") && !strings.HasPrefix(version, "../") {
+		return "", false
+	}
+
+	if abs, err := filepath.Abs(version); err == nil {
+		return abs, true
+	}
+
+	return version, true
+}
+
+// clientFor copies a local folder without the dot folders at its top, for example .git, like --distro-location.
+func clientFor(c netx.Client, src string) netx.Client {
+	if s, ok := c.(netx.TopDotSkipper); ok && filepath.IsAbs(src) {
+		return s.WithoutTopDotFiles()
+	}
+
+	return c
+}
+
+// moduleDirectSource gives the source of a module that needs no GitHub probe: the local folder or the URL of its
+// version, or else the registry. The function adds the source rule to a download error.
+func moduleDirectSource(name, version string) (string, func(error) error, bool) {
+	if src, ok := versionSource(version); ok {
+		return src, func(err error) error { return err }, true
+	}
+
+	src, ok := moduleOCIRef(dist.Sources, name, version)
+
+	return src, dist.OCIError, ok
+}
+
+// moduleDownloadError removes the module folder, so that --skip-deps-download cannot use an older or a partial copy.
+func moduleDownloadError(name, dst string, err error) error {
+	if rmErr := os.RemoveAll(dst); rmErr != nil {
+		logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
+	}
+
+	return fmt.Errorf("%w '%s': %w", ErrDownloadingModule, name, err)
+}
+
 // moduleOCIRef gives the OCI source of a module. The registry path uses the kfd.yaml key, except opa, which is
 // published as policy.
 func moduleOCIRef(sources, name, version string) (string, bool) {
@@ -212,17 +260,11 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 
 			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
 
-			// The OCI path skips the GitHub probe below.
-			if src, ok := moduleOCIRef(dist.Sources, name, version); ok {
-				logrus.Infof("Downloading module %s %s from %s", name, version, src)
+			if src, wrap, ok := moduleDirectSource(name, version); ok {
+				logrus.Infof("Downloading module %s from %s", name, src)
 
-				if err := dd.client.Download(src, dst); err != nil {
-					// Do not leave an older or a partial module for --skip-deps-download.
-					if rmErr := os.RemoveAll(dst); rmErr != nil {
-						logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
-					}
-
-					errCh <- fmt.Errorf("%w '%s': %w", ErrDownloadingModule, name, dist.OCIError(err))
+				if err := clientFor(dd.client, src).Download(src, dst); err != nil {
+					errCh <- moduleDownloadError(name, dst, wrap(err))
 				}
 
 				return
@@ -355,6 +397,14 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 			src = fmt.Sprintf("git::%s/fury-kubernetes-on-premises?ref=%s&depth=1", gitPrefix, version)
 		}
 
+		client := dd.client
+
+		if vsrc, ok := versionSource(version); ok {
+			logrus.Infof("Downloading installer %s from %s", name, vsrc)
+
+			src, client = vsrc, clientFor(dd.client, vsrc)
+		}
+
 		ociSrc, isOCI := dist.OCIRef(dist.Sources, "installers/"+name, version)
 		if isOCI {
 			logrus.Infof("Downloading installer %s %s from %s", name, version, ociSrc)
@@ -362,7 +412,7 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 			src = ociSrc
 		}
 
-		if err := dd.client.Download(src, dst); err != nil {
+		if err := client.Download(src, dst); err != nil {
 			if isOCI {
 				// Do not leave an older or a partial installer for --skip-deps-download.
 				if rmErr := os.RemoveAll(dst); rmErr != nil {

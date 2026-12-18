@@ -112,6 +112,15 @@ type LocalCacheClientDecorator struct {
 	dir    string
 }
 
+// WithoutTopDotFiles keeps the cache and gives the option to the client, when the client has it.
+func (d *LocalCacheClientDecorator) WithoutTopDotFiles() Client {
+	if c, ok := d.client.(TopDotSkipper); ok {
+		return &LocalCacheClientDecorator{client: c.WithoutTopDotFiles(), dir: d.dir}
+	}
+
+	return d
+}
+
 func (d *LocalCacheClientDecorator) Clear() error {
 	if err := os.RemoveAll(d.dir); err != nil {
 		return fmt.Errorf("%w: %w", ErrCannotClearCache, err)
