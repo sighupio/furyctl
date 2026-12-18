@@ -112,8 +112,9 @@ func (*OCIGetter) GetFile(_ string, u *url.URL) error {
 	return fmt.Errorf("%w: %s: the download of a single file from an OCI artifact is not supported", ErrOCI, u)
 }
 
-// newRepository gives the repository of ref and its tag or digest.
-func newRepository(ref string, plainHTTP bool) (*remote.Repository, string, error) {
+// repositoryFor parses ref and gives a client for its repository, with the Docker credentials, the retries and the
+// user agent, and the tag or digest to fetch. It sends no request to the registry.
+func repositoryFor(ref string, plainHTTP bool) (*remote.Repository, string, error) {
 	parsed, err := properties.NewReference(ref)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: invalid reference %q: %w", ErrOCI, ref, err)
@@ -152,7 +153,7 @@ func (g *OCIGetter) Get(dst string, u *url.URL) error {
 	ctx := g.Context()
 	ref := u.Host + u.Path
 
-	repo, tag, err := newRepository(ref, g.PlainHTTP)
+	repo, tag, err := repositoryFor(ref, g.PlainHTTP)
 	if err != nil {
 		return err
 	}
@@ -302,7 +303,7 @@ func PullFile(
 
 	platform := "linux/" + arch
 
-	repo, tag, err := newRepository(ref, plainHTTP)
+	repo, tag, err := repositoryFor(ref, plainHTTP)
 	if err != nil {
 		return err
 	}

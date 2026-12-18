@@ -253,8 +253,7 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 			"are: "+dist.SourcesAuto+", "+dist.SourcesGit+", "+dist.SourcesOCI+". "+dist.SourcesAuto+" selects the "+
 			"source from the SD version: "+gogetterx.OCIRegistry+"/sd from SD v1.35.2, git for older versions. "+
 			dist.SourcesGit+" and "+dist.SourcesOCI+" are temporary overrides. A future release removes or changes "+
-			"this flag. In kfd.yaml, a branch version keeps git, a local folder or a URL is used as is, and the tools "+
-			"do not change",
+			"this flag.",
 	)
 
 	rootCmd.PersistentFlags().BoolP(

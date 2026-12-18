@@ -632,11 +632,7 @@ func (i *Infrastructure) generateNodeIgnition(node public.SpecInfrastructureNode
 	return nil
 }
 
-// Analyze nodes and returns unique architectures, in the order the nodes declare them.
-func (i *Infrastructure) extractUsedArchitectures() []string {
-	return usedArchitectures(i.furyctlConf.Spec.Infrastructure.Nodes)
-}
-
+// usedArchitectures gives the architectures of the nodes, once each, in the order the nodes declare them.
 func usedArchitectures(nodes []public.SpecInfrastructureNode) []string {
 	architectures := lo.Uniq(lo.Map(nodes, func(node public.SpecInfrastructureNode, _ int) string {
 		return string(node.Arch)
@@ -649,7 +645,7 @@ func usedArchitectures(nodes []public.SpecInfrastructureNode) []string {
 
 // Download Flatcar boot artifacts and sysext packages for the architectures used in the cluster.
 // Only a booting node reads them, through serveAssets, so the download follows the same skipBootWait gate.
-func (i *Infrastructure) downloadAssets(usedArchitectures []string) error {
+func (i *Infrastructure) downloadAssets(architectures []string) error {
 	if i.skipBootWait {
 		logrus.Debug("No node boots, skipping the download of the Flatcar boot artifacts and sysext packages")
 
@@ -678,12 +674,12 @@ func (i *Infrastructure) downloadAssets(usedArchitectures []string) error {
 	}
 
 	// Download Flatcar artifacts by architecture.
-	if err := i.downloadFlatcarArtifacts(downloader, assets.Flatcar, usedArchitectures); err != nil {
+	if err := i.downloadFlatcarArtifacts(downloader, assets.Flatcar, architectures); err != nil {
 		return fmt.Errorf("error downloading Flatcar artifacts: %w", err)
 	}
 
 	// Download sysext packages by architecture.
-	if err := i.downloadSysextPackages(downloader, assets.Sysext, usedArchitectures); err != nil {
+	if err := i.downloadSysextPackages(downloader, assets.Sysext, architectures); err != nil {
 		return fmt.Errorf("error downloading sysext packages: %w", err)
 	}
 
@@ -766,6 +762,9 @@ func (*Infrastructure) downloadFlatcarArtifacts(
 			return fmt.Errorf("error creating directory %s: %w", flatcarDir, err)
 		}
 
+		// The installer releases up to v1.36.5-rev.1 have no signature entry in immutable.yaml: later releases add
+		// it with its sha256. Without it, the signature is the image file name and URL with .sig, as Flatcar
+		// publishes it.
 		sig := archInfo.Signature
 		if sig.Filename == "" {
 			sig = flatcarArtifact{Filename: archInfo.Image.Filename + ".sig", URL: archInfo.Image.URL + ".sig"}
@@ -928,8 +927,7 @@ func (i *Infrastructure) BootstrapNodes() error {
 	}
 
 	// Download assets (Flatcar boot artifacts and sysext packages) for the architectures used in the cluster.
-	usedArchitectures := i.extractUsedArchitectures()
-	if err := i.downloadAssets(usedArchitectures); err != nil {
+	if err := i.downloadAssets(usedArchitectures(i.furyctlConf.Spec.Infrastructure.Nodes)); err != nil {
 		return fmt.Errorf("error downloading assets: %w", err)
 	}
 
