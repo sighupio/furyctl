@@ -587,8 +587,8 @@ func ToolDir(binPath, name, version string) string {
 }
 
 // writeAnsibleWrappers writes <dir>/bin/<entry point> for each ansible entry point in venvBin, for
-// furyctl exec. ansible-core has about ten entry points, for example ansible, ansible-playbook,
-// ansible-galaxy and ansible-vault, and each one needs its own wrapper.
+// furyctl exec. The ansible-core package has about ten entry points, for example ansible,
+// ansible-playbook, ansible-galaxy and ansible-vault, and each one needs its own wrapper.
 func writeAnsibleWrappers(dir, venvBin string) error {
 	entries, err := filepath.Glob(filepath.Join(venvBin, "ansible*"))
 	if err != nil {
