@@ -116,12 +116,9 @@ func Validate(path, repoPath string) error {
 		}
 	}
 
-	// Choose validation path based on schema capabilities: new schemas know about the flags
-	// field, old schemas need it stripped before validation (current behavior).
-	confToValidate := rawConf
-	if !checkSchemaSupportsFlags(schemaPath) {
-		confToValidate = createCleanConfigForSchemaValidation(rawConf)
-	}
+	// Old schemas reject the flags field and new ones accept any value, so strip it in both cases.
+	confToValidate := maps.Clone(rawConf)
+	delete(confToValidate, "flags")
 
 	// Expand dynamic values before schema validation.
 	expandedConf, err := expandDynamicValues(confToValidate, filepath.Dir(path))
@@ -167,41 +164,6 @@ func ValidatePKI(path string) error {
 	}
 
 	return nil
-}
-
-// checkSchemaSupportsFlags determines if the schema includes support for the flags field.
-// This allows furyctl to work with both old schemas (without flags) and new schemas (with flags).
-func checkSchemaSupportsFlags(schemaPath string) bool {
-	// Simple check: does the schema file reference spec-flags.json?
-	content, err := os.ReadFile(schemaPath)
-	if err != nil {
-		// On error, assume old schema to maintain backward compatibility.
-		logrus.Debugf("Could not read schema file to check flags support: %v", err)
-
-		return false
-	}
-
-	// Check if the schema references the flags specification.
-	hasFlags := strings.Contains(string(content), "spec-flags.json")
-
-	if hasFlags {
-		logrus.Debug("Schema supports flags field, validating with flags included")
-	} else {
-		logrus.Debug("Schema does not support flags field, using fallback validation")
-	}
-
-	return hasFlags
-}
-
-// createCleanConfigForSchemaValidation removes furyctl-specific sections that shouldn't be validated
-// against fury-distribution schemas.
-func createCleanConfigForSchemaValidation(rawConf map[string]any) map[string]any {
-	cleanConf := maps.Clone(rawConf)
-
-	// Skip the flags section - it's furyctl-specific.
-	delete(cleanConf, "flags")
-
-	return cleanConf
 }
 
 // expandDynamicValues recursively expands dynamic values in the configuration
