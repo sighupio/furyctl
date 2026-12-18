@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v2"
 
 	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/public"
+	"github.com/sighupio/furyctl/internal/cluster"
 )
 
 // TestRawNodesByHostnamePassesThroughEveryField is the data-passthrough contract
@@ -162,4 +163,20 @@ func TestExtractUsedArchitectures(t *testing.T) {
 			assert.Equal(t, tc.want, infra.extractUsedArchitectures())
 		})
 	}
+}
+
+// TestDownloadAssetsSkippedWhenNoNodeBoots checks the gate only: with no immutable.yaml in the
+// phase folder, a download that starts fails before it reaches the network.
+func TestDownloadAssetsSkippedWhenNoNodeBoots(t *testing.T) {
+	t.Parallel()
+
+	newInfra := func(skipBootWait bool) *Infrastructure {
+		return &Infrastructure{
+			OperationPhase: &cluster.OperationPhase{Path: t.TempDir()},
+			skipBootWait:   skipBootWait,
+		}
+	}
+
+	require.NoError(t, newInfra(true).downloadAssets([]string{"x86-64"}))
+	require.ErrorContains(t, newInfra(false).downloadAssets([]string{"x86-64"}), "error getting immutable assets")
 }

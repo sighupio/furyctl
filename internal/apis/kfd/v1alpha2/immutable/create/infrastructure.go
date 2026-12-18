@@ -197,8 +197,8 @@ func (i *Infrastructure) SetUpgrade(upgradeEnabled bool) {
 	i.upgrade.Enabled = upgradeEnabled
 }
 
-// SetSkipBootWait skips the assets server. A node that already runs does not boot again, so
-// the server waits for nothing.
+// SetSkipBootWait skips the assets server and the download of the boot assets. A node that
+// already runs does not boot again, so the server waits for nothing and nothing reads the assets.
 func (i *Infrastructure) SetSkipBootWait(skip bool) {
 	i.skipBootWait = skip
 }
