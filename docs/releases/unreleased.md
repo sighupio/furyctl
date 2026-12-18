@@ -10,6 +10,10 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
   The new `--sources` flag (also `flags.global.sources` in `furyctl.yaml` and `FURYCTL_SOURCES`) is for the transition. Its default, `auto`, is the selection by SD version. `git` forces git and the download URLs, as in earlier releases, and `oci` forces the registry. If the machine that runs furyctl cannot reach `registry.sighup.io`, set `--sources=git`. A future release removes or changes the flag, when each supported minor version of SD has its releases in the registry.
 
+### Immutable
+
+- [[#837](https://github.com/sighupio/furyctl/pull/837)] New `spec.infrastructure.upgradeFiles.source` key in `furyctl.yaml`, for the SD versions that have it in their schema. It selects where the nodes get the sysext packages and the Flatcar update during an upgrade from the registry. With `registry`, the default, the nodes pull the files from the registry. With `furyctl`, furyctl downloads the files and copies them to the nodes. Use `furyctl` when your registry mirror cannot hold the SD artifacts.
+
 ## Bug fixes 🐞
 
 ### Immutable

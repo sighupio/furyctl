@@ -100,7 +100,7 @@ func (k *Kubernetes) Exec(startFrom string, upgradeState *upgrade.State) error {
 	}
 
 	if k.upgradeNode != "" || k.upgrade.Enabled {
-		if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure.Nodes); err != nil {
+		if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure); err != nil {
 			return err
 		}
 	}
@@ -148,7 +148,7 @@ func (k *Kubernetes) UpgradeWorkerNodes(
 		return nil
 	}
 
-	if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure.Nodes); err != nil {
+	if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure); err != nil {
 		return err
 	}
 
@@ -231,7 +231,12 @@ func (k *Kubernetes) prepare() error {
 		return fmt.Errorf("error building version vars: %w", err)
 	}
 
-	addUpgradeAssetsVars(versionVars, k.Path, k.kfdManifest.Kubernetes.Immutable.Installer)
+	addUpgradeAssetsVars(
+		versionVars,
+		k.Path,
+		k.kfdManifest.Kubernetes.Immutable.Installer,
+		k.furyctlConf.Spec.Infrastructure.UpgradeFiles,
+	)
 
 	mCfg.Data["versions"] = versionVars
 

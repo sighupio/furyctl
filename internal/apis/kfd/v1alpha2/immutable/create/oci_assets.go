@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/sirupsen/logrus"
@@ -42,21 +41,28 @@ func ociAssetsDir(phasePath, installerVersion string) string {
 }
 
 // nodesPullUpgradeAssets tells whether the upgrade roles pull the sysext and Flatcar files on each node with
-// containerd. With FURYCTL_UPGRADE_ASSETS=furyctl, furyctl downloads them and the roles copy them to the nodes: this
-// is for a registry mirror that cannot hold the SD artifacts.
-// ponytail: an environment variable until a furyctl.yaml field is needed.
-func nodesPullUpgradeAssets() bool {
-	return os.Getenv("FURYCTL_UPGRADE_ASSETS") != "furyctl"
+// containerd. With spec.infrastructure.upgradeFiles.source furyctl, furyctl downloads them and the roles copy them to
+// the nodes: this is for a registry mirror that cannot hold the SD artifacts.
+func nodesPullUpgradeAssets(upgradeFiles *public.SpecInfrastructureUpgradeFiles) bool {
+	return upgradeFiles == nil || upgradeFiles.Source == nil || *upgradeFiles.Source != "furyctl"
 }
 
 // addUpgradeAssetsVars tells the upgrade roles where to get the files: assets_registry when the nodes pull them,
 // assets_dir when furyctl downloads them. With the git sources it adds nothing, and the nodes download the url fields.
-func addUpgradeAssetsVars(vars map[any]any, phasePath, installerVersion string) {
+func addUpgradeAssetsVars(
+	vars map[any]any,
+	phasePath, installerVersion string,
+	upgradeFiles *public.SpecInfrastructureUpgradeFiles,
+) {
 	dir := ociAssetsDir(phasePath, installerVersion)
 
 	switch {
 	case dir == "":
-	case nodesPullUpgradeAssets():
+		if upgradeFiles != nil {
+			logrus.Warn("spec.infrastructure.upgradeFiles has no effect: the Immutable installer does not come from " +
+				"the SD registry, so the nodes download the url fields of immutable.yaml")
+		}
+	case nodesPullUpgradeAssets(upgradeFiles):
 		vars["assets_registry"] = gogetterx.OCIRegistry
 	default:
 		vars["assets_dir"] = dir
@@ -119,9 +125,9 @@ func pull(ref, arch, sha256Hex, dst string) error {
 // downloadUpgradeAssets downloads the files that the upgrade roles copy to the nodes, when furyctl gets them from the
 // SD registry: the sysexts and the Flatcar update payload of each architecture of the nodes. A file that is already
 // there with its sha256 is not downloaded again, so the second phase of an upgrade downloads nothing.
-func downloadUpgradeAssets(phasePath string, kfd config.KFD, nodes []public.SpecInfrastructureNode) error {
+func downloadUpgradeAssets(phasePath string, kfd config.KFD, infra public.SpecInfrastructure) error {
 	assetsDir := ociAssetsDir(phasePath, kfd.Kubernetes.Immutable.Installer)
-	if assetsDir == "" || nodesPullUpgradeAssets() {
+	if assetsDir == "" || nodesPullUpgradeAssets(infra.UpgradeFiles) {
 		return nil
 	}
 
@@ -130,7 +136,7 @@ func downloadUpgradeAssets(phasePath string, kfd config.KFD, nodes []public.Spec
 		return fmt.Errorf("error getting immutable assets: %w", err)
 	}
 
-	for _, arch := range usedArchitectures(nodes) {
+	for _, arch := range usedArchitectures(infra.Nodes) {
 		logrus.Infof("Downloading the sysext and Flatcar %s update files for %s...", a.Flatcar.Version, arch)
 
 		for _, pkg := range a.Sysext {

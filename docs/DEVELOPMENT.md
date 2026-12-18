@@ -128,8 +128,6 @@ The registry has only the published tags, rc tags included. If a semver tag is n
 - `git` forces git and the `url` fields of the Immutable `immutable.yaml`, as in earlier releases.
 - `oci` forces the registry, also for SD versions older than v1.35.2.
 
-For the Immutable upgrade with the registry, the nodes pull the sysext and Flatcar files with containerd. With `FURYCTL_UPGRADE_ASSETS=furyctl`, furyctl downloads the files and copies them to the nodes. Use it when a registry mirror cannot hold the SD artifacts. This variable is for development and can change.
-
 ## Code Standards
 
 ### Go Coding Standards
