@@ -125,12 +125,12 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				gogetterx.OCICacheDir = filepath.Join(outDir, ".furyctl", "oci-cache")
 
 				switch sources := viper.GetString("sources"); sources {
-				case dist.SourcesGit, dist.SourcesOCI:
+				case dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI:
 					dist.Sources = sources
 
 				default:
 					logrus.Fatalf("invalid sources %q (--sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES): "+
-						"options are %s, %s", sources, dist.SourcesGit, dist.SourcesOCI)
+						"options are %s, %s, %s", sources, dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI)
 				}
 
 				// Configure the logging options. Set the logging target (stdout or a file).
@@ -248,11 +248,13 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 
 	rootCmd.PersistentFlags().String(
 		"sources",
-		dist.SourcesGit,
-		"Where to download the SD distribution, modules and installers from. Options are: "+dist.SourcesGit+", "+
-			dist.SourcesOCI+". BETA: "+dist.SourcesOCI+" reads the versions of kfd.yaml from "+gogetterx.OCIRegistry+
-			"/sd, for the SD versions published there. A branch keeps git, and --distro-location wins for the "+
-			"distribution. The tools, the sysexts and the Flatcar files do not change",
+		dist.SourcesAuto,
+		"TRANSITION: where to download the SD distribution, modules, installers and Immutable files from. Options "+
+			"are: "+dist.SourcesAuto+", "+dist.SourcesGit+", "+dist.SourcesOCI+". "+dist.SourcesAuto+" selects the "+
+			"source from the SD version: "+gogetterx.OCIRegistry+"/sd from SD v1.35.2, git for older versions. "+
+			dist.SourcesGit+" and "+dist.SourcesOCI+" are temporary overrides. A future release removes or changes "+
+			"this flag. In kfd.yaml, a branch version keeps git, a local folder or a URL is used as is, and the tools "+
+			"do not change",
 	)
 
 	rootCmd.PersistentFlags().BoolP(

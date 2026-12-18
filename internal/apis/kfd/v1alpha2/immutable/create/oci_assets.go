@@ -25,8 +25,9 @@ import (
 var ErrNoSHA256Pin = errors.New("immutable.yaml has no sha256 for the file, so furyctl cannot find it in the registry")
 
 // ociAssetsDir gives the folder of the sysext and Flatcar files on the furyctl machine when they come from the SD
-// registry: with --sources=oci and a released installer. The roles then copy the files to the nodes. Otherwise it
-// is empty, and the nodes download the files from the url fields of immutable.yaml.
+// registry: when the source is oci (--sources=oci, or auto from SD v1.35.2) and the installer is a release. The
+// roles then copy the files to the nodes. Otherwise it is empty, and the nodes download the url fields of
+// immutable.yaml.
 func ociAssetsDir(phasePath, installerVersion string) string {
 	if _, ok := dist.OCIRef(dist.Sources, "installers/immutable", installerVersion); !ok {
 		return ""
@@ -43,7 +44,7 @@ func ociAssetsDir(phasePath, installerVersion string) string {
 // nodesPullUpgradeAssets tells whether the upgrade roles pull the sysext and Flatcar files on each node with
 // containerd. With FURYCTL_UPGRADE_ASSETS=furyctl, furyctl downloads them and the roles copy them to the nodes: this
 // is for a registry mirror that cannot hold the SD artifacts.
-// ponytail: an environment variable while --sources=oci is for development, a furyctl.yaml field at GA.
+// ponytail: an environment variable until a furyctl.yaml field is needed.
 func nodesPullUpgradeAssets() bool {
 	return os.Getenv("FURYCTL_UPGRADE_ASSETS") != "furyctl"
 }

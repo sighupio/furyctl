@@ -39,6 +39,28 @@ func TestOCIRef(t *testing.T) {
 	}
 }
 
+func TestResolveSources(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, sources, version, want string
+	}{
+		{"auto from the gate", dist.SourcesAuto, "v1.35.2", dist.SourcesOCI},
+		{"auto below the gate", dist.SourcesAuto, "v1.35.1", dist.SourcesGit},
+		{"auto with a branch", dist.SourcesAuto, "feat/release-v1.36.2", dist.SourcesGit},
+		{"git forces git", dist.SourcesGit, "v1.36.1", dist.SourcesGit},
+		{"oci forces oci", dist.SourcesOCI, "v1.34.4", dist.SourcesOCI},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, dist.ResolveSources(tc.sources, tc.version))
+		})
+	}
+}
+
 func TestOCIErrorKeepsCauseAndGivesSolution(t *testing.T) {
 	t.Parallel()
 
