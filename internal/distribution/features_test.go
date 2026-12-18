@@ -59,6 +59,30 @@ func TestHasFeature(t *testing.T) {
 			feature: distribution.FeatureKappSupport,
 			want:    false,
 		},
+		{
+			desc:    "v1.35.1 - no OCI artifacts",
+			kfd:     config.KFD{Version: "v1.35.1"},
+			feature: distribution.FeatureOCIArtifacts,
+			want:    false,
+		},
+		{
+			desc:    "v1.35.2 - has OCI artifacts",
+			kfd:     config.KFD{Version: "v1.35.2"},
+			feature: distribution.FeatureOCIArtifacts,
+			want:    true,
+		},
+		{
+			desc:    "v1.36.1-rc.0 - has OCI artifacts",
+			kfd:     config.KFD{Version: "v1.36.1-rc.0"},
+			feature: distribution.FeatureOCIArtifacts,
+			want:    true,
+		},
+		{
+			desc:    "branch - no OCI artifacts",
+			kfd:     config.KFD{Version: "feat/release-v1.36.2"},
+			feature: distribution.FeatureOCIArtifacts,
+			want:    false,
+		},
 	}
 	for _, tC := range testCases {
 		t.Run(tC.desc, func(t *testing.T) {

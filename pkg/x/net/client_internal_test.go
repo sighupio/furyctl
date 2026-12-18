@@ -141,6 +141,48 @@ func TestImmutableRef(t *testing.T) {
 			"https://github.com/sighupio/installer-immutable?ref=&depth=1",
 			false,
 		},
+		{
+			"oci semver tag",
+			"oci://registry.sighup.io/sd/distribution:v1.36.1",
+			true,
+		},
+		{
+			"oci rc tag of a revision",
+			"oci://registry.sighup.io/sd/installers/immutable:v1.36.5-rev.1-rc.1",
+			true,
+		},
+		{
+			"oci digest",
+			"oci://registry.sighup.io/sd/modules/auth@sha256:" +
+				"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+			true,
+		},
+		{
+			"oci latest tag",
+			"oci://registry.sighup.io/sd/distribution:latest",
+			false,
+		},
+		{
+			"oci branch-like tag",
+			"oci://registry.sighup.io/sd/distribution:main",
+			false,
+		},
+		{
+			"oci no tag",
+			"oci://registry.sighup.io/sd/distribution",
+			false,
+		},
+		{
+			"oci semver tag on a mirror",
+			"oci://127.0.0.1:5000/sd/distribution:v1.36.1",
+			false,
+		},
+		{
+			"oci digest on a mirror",
+			"oci://127.0.0.1:5000/sd/distribution@sha256:" +
+				"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+			true,
+		},
 	}
 
 	for _, test := range tests {

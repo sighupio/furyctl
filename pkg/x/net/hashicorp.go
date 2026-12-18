@@ -64,8 +64,11 @@ func (g *GoGetterClient) DownloadWithMode(
 	mode getter.ClientMode,
 	decompressors map[string]getter.Decompressor,
 ) error {
+	// An oci:// source has one getter. The other protocols only hide its error.
+	isOCI := strings.HasPrefix(src, "oci://")
+
 	protocols := []string{""}
-	if !g.URLHasForcedProtocol(src) {
+	if !isOCI && !g.URLHasForcedProtocol(src) {
 		protocols = g.protocols
 	}
 
@@ -82,6 +85,7 @@ func (g *GoGetterClient) DownloadWithMode(
 					Copy:         true,
 					IgnoreTopDot: g.ignoreTopDot,
 				},
+				"oci": &gogetterx.OCIGetter{CacheDir: gogetterx.OCICacheDir},
 				"git": new(getter.GitGetter),
 				"gcs": new(getter.GCSGetter),
 				"hg":  new(getter.HgGetter),
@@ -117,6 +121,10 @@ func (g *GoGetterClient) DownloadWithMode(
 		})
 		if err == nil {
 			return nil
+		}
+
+		if isOCI {
+			return err //nolint:wrapcheck // The getter error names the reference.
 		}
 
 		logrus.Debug(err)

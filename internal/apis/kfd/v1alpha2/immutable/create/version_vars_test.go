@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/public"
 )
 
 const testManifest = `---
@@ -152,4 +154,29 @@ func TestVersionVarsOSUpdatePayloadPins(t *testing.T) {
 			"sha256": "abc123",
 		},
 	}, vars["os_update_payload_pins"])
+}
+
+func TestNodesPullUpgradeAssets(t *testing.T) {
+	t.Parallel()
+
+	registry, furyctl := "registry", "furyctl"
+
+	tests := []struct {
+		name         string
+		upgradeFiles *public.SpecInfrastructureUpgradeFiles
+		want         bool
+	}{
+		{"no key", nil, true},
+		{"no source", &public.SpecInfrastructureUpgradeFiles{}, true},
+		{"registry", &public.SpecInfrastructureUpgradeFiles{Source: &registry}, true},
+		{"furyctl", &public.SpecInfrastructureUpgradeFiles{Source: &furyctl}, false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, nodesPullUpgradeAssets(tc.upgradeFiles))
+		})
+	}
 }
