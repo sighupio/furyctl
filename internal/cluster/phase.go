@@ -210,7 +210,12 @@ func NewOperationPhase(folder string, kfdTools config.KFDTools, binPath string) 
 
 	kustomizePath := path.Join(binPath, "kustomize", kfdTools.Common.Kustomize.Version, "kustomize")
 	kubectlPath := path.Join(binPath, "kubectl", kfdTools.Common.Kubectl.Version, "kubectl")
-	furyagentPath := path.Join(binPath, "furyagent", distribution.EffectiveFuryagentVersion(kfdTools), "furyagent")
+	// Empty when the distribution does not pin furyagent (native VPN management).
+	var furyagentPath string
+
+	if furyagentVersion := distribution.EffectiveFuryagentVersion(kfdTools); furyagentVersion != "" {
+		furyagentPath = path.Join(binPath, "furyagent", furyagentVersion, "furyagent")
+	}
 	yqPath := path.Join(binPath, "yq", kfdTools.Common.Yq.Version, "yq")
 	helmPath := path.Join(binPath, "helm", kfdTools.Common.Helm.Version, "helm")
 	helmfilePath := path.Join(binPath, "helmfile", kfdTools.Common.Helmfile.Version, "helmfile")

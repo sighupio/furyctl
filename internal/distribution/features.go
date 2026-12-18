@@ -25,6 +25,9 @@ const (
 	FeatureKubernetesLogTypes = Feature("KubernetesLogTypes")
 	FeatureKappSupport        = Feature("KappSupport")
 	FeatureOpenTofuSupport    = Feature("OpenTofuSupport")
+	// FeatureNativeVPN means that furyctl manages the OpenVPN PKI and client profiles itself, without
+	// furyagent.
+	FeatureNativeVPN = Feature("NativeVPN")
 )
 
 func HasFeature(kfd config.KFD, name Feature) bool {
@@ -55,6 +58,9 @@ func HasFeature(kfd config.KFD, name Feature) bool {
 
 	case FeatureOpenTofuSupport:
 		return hasFeatureOpenTofuSupport(kfd)
+
+	case FeatureNativeVPN:
+		return hasFeatureNativeVPN(kfd)
 
 	default:
 		return false
@@ -211,4 +217,10 @@ func hasFeatureKappSupport(kfd config.KFD) bool {
 func hasFeatureOpenTofuSupport(kfd config.KFD) bool {
 	// If empty(previous kfd.yaml), do not mark it as supported.
 	return EffectiveOpenTofuVersion(kfd.Tools) != ""
+}
+
+func hasFeatureNativeVPN(kfd config.KFD) bool {
+	// Every distribution released so far pins furyagent and keeps it, so the native flow starts with
+	// the first one that does not.
+	return EffectiveFuryagentVersion(kfd.Tools) == ""
 }

@@ -1,0 +1,50 @@
+
+client
+dev tun
+proto udp
+remote-random
+remote-cert-tls server
+tls-version-min 1.2
+tls-cipher TLS-ECDHE-RSA-WITH-AES-128-GCM-SHA256:TLS-ECDHE-ECDSA-WITH-AES-128-GCM-SHA256:TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384:TLS-DHE-RSA-WITH-AES-256-CBC-SHA256
+cipher AES-256-CBC
+auth SHA512
+resolv-retry infinite
+auth-retry none
+nobind
+key-direction 1
+persist-key
+persist-tun
+compress lzo
+verb 3
+tls-client
+
+remote 203.0.113.10 1194
+remote 203.0.113.11 1195
+
+
+<ca>
+-----BEGIN CERTIFICATE-----
+@@CA_CERTIFICATE@@
+-----END CERTIFICATE-----
+</ca>
+
+<cert>
+-----BEGIN CERTIFICATE-----
+@@CLIENT_CERTIFICATE@@
+-----END CERTIFICATE-----
+</cert>
+
+<key>
+-----BEGIN RSA PRIVATE KEY-----
+@@CLIENT_KEY@@
+-----END RSA PRIVATE KEY-----
+</key>
+
+<tls-auth>
+#
+# 2048 bit OpenVPN static key
+#
+-----BEGIN OpenVPN Static key V1-----
+@@TLS_AUTH_KEY@@
+-----END OpenVPN Static key V1-----
+</tls-auth>
