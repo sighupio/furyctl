@@ -17,6 +17,7 @@ func NewDeleteCmd() *cobra.Command {
 	}
 
 	deleteCmd.AddCommand(del.NewClusterCmd())
+	deleteCmd.AddCommand(del.NewVPNClientCmd())
 
 	return deleteCmd
 }

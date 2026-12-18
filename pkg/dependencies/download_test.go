@@ -40,6 +40,13 @@ func Test_miseToolsForKind(t *testing.T) {
 			Eks: config.KFDToolsEks{Awscli: tool("2.8.12")},
 		},
 	}
+	// A distribution that manages the VPN natively has no furyagent anywhere.
+	nativeVPNLayout := config.KFD{
+		Tools: config.KFDTools{
+			Common: config.KFDToolsCommon{Kubectl: tool("1.34.4"), Kustomize: tool("5.6.0")},
+			Eks:    config.KFDToolsEks{Awscli: tool("2.8.12"), OpenTofu: tool("1.10.0")},
+		},
+	}
 	// Distribution that pins ansible per provider — only OnPremises/Immutable should pick it up.
 	ansibleLayout := config.KFD{
 		Tools: config.KFDTools{
@@ -61,6 +68,13 @@ func Test_miseToolsForKind(t *testing.T) {
 			kfd:         newLayout,
 			kind:        "EKSCluster",
 			wantManaged: map[string]string{"kubectl": "1.34.4", "kustomize": "5.6.0", "opentofu": "1.10.0", "furyagent": "0.4.0"},
+			wantUts:     []string{"awscli"},
+		},
+		{
+			desc:        "EKS without furyagent (native VPN) does not install furyagent",
+			kfd:         nativeVPNLayout,
+			kind:        "EKSCluster",
+			wantManaged: map[string]string{"kubectl": "1.34.4", "kustomize": "5.6.0", "opentofu": "1.10.0"},
 			wantUts:     []string{"awscli"},
 		},
 		{
