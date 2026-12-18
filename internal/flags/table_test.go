@@ -37,6 +37,7 @@ var commandsPerSection = map[string][]string{
 	flags.CommandConnect:  {"furyctl connect openvpn"},
 	flags.CommandRenew:    {"furyctl renew certificates", "furyctl renew kubeconfigs"},
 	flags.CommandDump:     {"furyctl dump template", "furyctl dump cli-reference"},
+	flags.CommandExec:     {"furyctl exec"},
 }
 
 // flagsNotInTheTable names the flags that the table does not list on purpose.
@@ -48,6 +49,8 @@ var flagsNotInTheTable = []string{
 	"help",
 	// `https` is deprecated in favor of `git-protocol`.
 	"https",
+	// A value in the file would make each `furyctl exec` print the environment and run no command.
+	"print-env",
 }
 
 // customFlagTypes maps the type of a flag that has its own pflag value to the type that the
