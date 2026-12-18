@@ -293,6 +293,11 @@ func LoadAndMergeGlobalFlagsFromArgs() error {
 	args := os.Args
 
 	for i, arg := range args {
+		// The arguments after "--" belong to another program, for example the command of furyctl exec.
+		if arg == "--" {
+			break
+		}
+
 		if arg == "--config" || arg == "-c" {
 			if i+1 < len(args) {
 				configPath = args[i+1]

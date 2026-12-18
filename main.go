@@ -42,8 +42,6 @@ func main() {
 func exec() int {
 	wg := &sync.WaitGroup{}
 
-	wg.Go(func() { checkNewRelease(version) })
-
 	log := &logrus.Logger{
 		Out: os.Stdout,
 		Formatter: &logrus.TextFormatter{
@@ -61,13 +59,20 @@ func exec() int {
 		OSArch:    osArch,
 	}
 
+	root := cmd.NewRootCmd()
+
+	// The exec command replaces furyctl, so the release message would go into the output of its command.
+	if c, _, err := root.Find(os.Args[1:]); err != nil || c.Name() != "exec" {
+		wg.Go(func() { checkNewRelease(version) })
+	}
+
 	defer wg.Wait()
 
 	execx.HandleSignals()
 
 	defer osx.RemoveTempDirs()
 
-	if _, err := cmd.NewRootCmd().ExecuteC(); err != nil {
+	if _, err := root.ExecuteC(); err != nil {
 		statusx.Error(err.Error())
 
 		// The global logger writes to the terminal and to the log file. Before the root pre-run

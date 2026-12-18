@@ -19,6 +19,7 @@ import (
 	"github.com/sighupio/furyctl/internal/flags"
 	"github.com/sighupio/furyctl/internal/git"
 	"github.com/sighupio/furyctl/internal/tool/helmfile"
+	"github.com/sighupio/furyctl/internal/tool/mise"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	"github.com/sighupio/furyctl/pkg/dependencies"
@@ -54,7 +55,7 @@ func preinstallHelmPlugins(kfd config.KFD, binPath string) error {
 	runner := helmfile.NewRunner(execx.NewStdExecutor(), helmfile.Paths{
 		Helmfile:   helmfilePath,
 		WorkDir:    workDir,
-		PluginsDir: filepath.Join(binPath, "helm", "plugins"),
+		PluginsDir: mise.HelmPluginsDir(binPath),
 	})
 
 	helmPath := filepath.Join(binPath, "helm", kfd.Tools.Common.Helm.Version, "helm")
@@ -67,7 +68,7 @@ func preinstallHelmPlugins(kfd config.KFD, binPath string) error {
 
 	// A helmfile init run can exit 0 even when a plugin's binary download hook fails, leaving an
 	// unusable plugin. Verify the helm-diff binary is actually there so we never ship a broken bundle.
-	diffBin := filepath.Join(binPath, "helm", "plugins", "helm-diff", "bin", "diff")
+	diffBin := filepath.Join(mise.HelmPluginsDir(binPath), "helm-diff", "bin", "diff")
 	if _, err := os.Stat(diffBin); err != nil {
 		return fmt.Errorf("%w: %s", ErrHelmDiffMissing, diffBin)
 	}
@@ -195,7 +196,7 @@ func NewAirGappedBundleCmd() *cobra.Command {
 			logrus.Infof("On the target machine, copy the bundle and your furyctl.yaml. "+
 				"Then run: furyctl apply --airgap-bundle %s", bundleOutput)
 			logrus.Info("furyctl extracts the bundle in the working directory and runs offline. " +
-				"You can use the same --airgap-bundle flag with these commands: diff, delete cluster, " +
+				"You can use the same --airgap-bundle flag with these commands: diff, delete cluster, exec, " +
 				"get kubeconfig, get upgrade-paths, renew certificates.")
 
 			return nil
