@@ -29,7 +29,17 @@ import (
 	netx "github.com/sighupio/furyctl/pkg/x/net"
 )
 
-const downloadsTimeout = 5 * time.Minute
+const (
+	downloadsTimeout = 5 * time.Minute
+
+	// The ansibleWrapper script runs an entry point of the pinned ansible as the ansible runner does: through the venv
+	// python (the entry point's own first line holds the absolute path of the build host), with only the
+	// pinned collections. Paths are relative to the script, so a moved air-gapped bundle works.
+	ansibleWrapper = `#!/bin/sh
+d=$(dirname "$0")/..
+ANSIBLE_COLLECTIONS_PATH="$d/collections" exec "$d/venv/bin/python" "$d/venv/bin/%s" "$@"
+`
+)
 
 var (
 	ErrDownloadingModule  = errors.New("error downloading module")
@@ -462,6 +472,10 @@ func materializeAnsible(runner *mise.Runner, binPath, version string, collection
 		return err
 	}
 
+	if err := writeAnsibleWrappers(filepath.Join(binPath, "ansible", version), venvBin); err != nil {
+		return err
+	}
+
 	return installAnsibleCollections(
 		filepath.Join(venvBin, "python"),
 		filepath.Join(venvBin, "ansible-galaxy"),
@@ -554,6 +568,48 @@ func miseToolsForKind(kfd config.KFD, kind string) (map[string]string, []string)
 	}
 
 	return managed, uts
+}
+
+// ToolsForKind returns the pinned tools that furyctl installs for the kind, as name -> version.
+func ToolsForKind(kfd config.KFD, kind string) map[string]string {
+	managed, _ := miseToolsForKind(kfd, kind)
+
+	return managed
+}
+
+// ToolDir returns the folder of a pinned tool under binPath. For ansible, it is the folder of the wrapper scripts.
+func ToolDir(binPath, name, version string) string {
+	if name == "ansible" {
+		return filepath.Join(binPath, name, version, "bin")
+	}
+
+	return filepath.Join(binPath, name, version)
+}
+
+// writeAnsibleWrappers writes <dir>/bin/<entry point> for each ansible entry point in venvBin, for
+// furyctl exec. ansible-core has about ten entry points, for example ansible, ansible-playbook,
+// ansible-galaxy and ansible-vault, and each one needs its own wrapper.
+func writeAnsibleWrappers(dir, venvBin string) error {
+	entries, err := filepath.Glob(filepath.Join(venvBin, "ansible*"))
+	if err != nil {
+		return fmt.Errorf("error listing ansible entry points: %w", err)
+	}
+
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, iox.FullPermAccess); err != nil {
+		return fmt.Errorf("error creating ansible wrapper dir: %w", err)
+	}
+
+	for _, e := range entries {
+		name := filepath.Base(e)
+
+		script := fmt.Appendf(nil, ansibleWrapper, name)
+		if err := os.WriteFile(filepath.Join(binDir, name), script, iox.FullPermAccess); err != nil {
+			return fmt.Errorf("error writing ansible wrapper %s: %w", name, err)
+		}
+	}
+
+	return nil
 }
 
 // materializeTool creates <binPath>/<name>/<version>/<bin> as a relative symlink to the mise-installed

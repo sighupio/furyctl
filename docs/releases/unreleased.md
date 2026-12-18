@@ -2,6 +2,12 @@
 
 Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
+## New features 🌟
+
+### All kinds
+
+- [[#TBD](https://github.com/sighupio/furyctl/pull/TBD)] The new `furyctl exec` command (alias `x`) runs a command with the same tools that furyctl uses first in `PATH`. For example: `furyctl x -- kubectl get nodes` will use the same `kubectl` binary as furyctl. With `--print-env`, furyctl prints the export lines to use the same tools in the current shell without repeating `furyctl x --` each time.
+
 ## Bug fixes 🐞
 
 ### Immutable

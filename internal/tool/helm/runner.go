@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"
 
+	"github.com/sighupio/furyctl/internal/tool/mise"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 )
 
@@ -27,8 +28,8 @@ type Runner struct {
 }
 
 func NewRunner(executor execx.Executor, paths Paths) *Runner {
-	if paths.PluginsDir != "" {
-		if err := os.Setenv("HELM_PLUGINS", paths.PluginsDir); err != nil {
+	for k, v := range mise.Env("helm", paths.PluginsDir) {
+		if err := os.Setenv(k, v); err != nil {
 			logrus.Fatal(err)
 		}
 	}

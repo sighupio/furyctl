@@ -171,5 +171,12 @@ func GetSupportedFlags() SupportedFlags {
 			"noOverwrite":    FlagTypeBool,
 			"skipValidation": FlagTypeBool,
 		},
+		CommandExec: {
+			"airgapBundle":   FlagTypeString,
+			"forceExtract":   FlagTypeBool,
+			"binPath":        FlagTypeString,
+			"distroLocation": FlagTypeString,
+			"distroPatches":  FlagTypeString,
+		},
 	}
 }
