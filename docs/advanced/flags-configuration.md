@@ -94,6 +94,8 @@ The following commands support flags configuration:
 - `connect` - VPN connections
 - `renew` - Certificate renewal
 - `dump` - Template rendering
+- `exec` - Run a command with the tools that furyctl uses
+- `env` - Print the environment of the tools that furyctl uses
 
 ## Dynamic Values
 
@@ -432,3 +434,17 @@ thus it cannot read flags from one: it stops when the file is already present.
 - `dryRun` (bool) - Dry run
 - `noOverwrite` (bool) - Do not overwrite existing files
 - `skipValidation` (bool) - Skip validation
+
+**Exec Command:**
+- `binPath` (string) - Binary path
+- `distroLocation` (string) - Distribution location
+- `distroPatches` (string) - Distribution patches location
+- `airgapBundle` (string) - Air-gapped bundle path
+- `forceExtract` (bool) - Force bundle re-extraction
+
+**Env Command:**
+- `binPath` (string) - Binary path
+- `distroLocation` (string) - Distribution location
+- `distroPatches` (string) - Distribution patches location
+- `airgapBundle` (string) - Air-gapped bundle path
+- `forceExtract` (bool) - Force bundle re-extraction

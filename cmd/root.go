@@ -128,8 +128,8 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				// Note that we can't move this upper because we depend on calculating the workdir and outdir first.
 				logPath := viper.GetString("log")
 
-				// The exec command does not log its command, so the default file for each call stays empty. --log still applies.
-				if logPath == "" && cmd.Name() == "exec" {
+				// The exec and env commands log nothing useful, so the default file for each call stays empty. --log still applies.
+				if logPath == "" && (cmd.Name() == "exec" || cmd.Name() == "env") {
 					logPath = os.DevNull
 				}
 
@@ -288,6 +288,7 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 	rootCmd.AddCommand(NewDiffCmd())
 	rootCmd.AddCommand(NewDownloadCmd())
 	rootCmd.AddCommand(NewDumpCmd())
+	rootCmd.AddCommand(NewEnvCmd())
 	rootCmd.AddCommand(NewExecCmd())
 	rootCmd.AddCommand(NewGetCmd())
 	rootCmd.AddCommand(NewLegacyCmd())

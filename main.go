@@ -61,8 +61,8 @@ func exec() int {
 
 	root := cmd.NewRootCmd()
 
-	// The exec command replaces furyctl, so the release message would go into the output of its command.
-	if c, _, err := root.Find(os.Args[1:]); err != nil || c.Name() != "exec" {
+	// The release message would go into the output of the command of exec, or into the eval of env.
+	if c, _, err := root.Find(os.Args[1:]); err != nil || (c.Name() != "exec" && c.Name() != "env") {
 		wg.Go(func() { checkNewRelease(version) })
 	}
 
