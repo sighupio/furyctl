@@ -12,7 +12,7 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 ### Immutable
 
-- [[#837](https://github.com/sighupio/furyctl/pull/837)] New `spec.infrastructure.upgradeFiles.source` key in `furyctl.yaml`, for the SD versions that have it in their schema. It selects where the nodes get the sysext packages and the Flatcar update during an upgrade from the registry. With `registry`, the default, the nodes pull the files from the registry. With `furyctl`, furyctl downloads the files and copies them to the nodes. Use `furyctl` when your registry mirror cannot hold the SD artifacts.
+- [[#837](https://github.com/sighupio/furyctl/pull/837)] The new `spec.infrastructure.upgradeFiles.source` option lets you choose how the nodes get the Flatcar update and the sysext packages during an upgrade. With `registry`, the default, the nodes pull them from the registry. With `furyctl`, furyctl downloads them and copies them to the nodes, for example when your registry mirror cannot hold them. The option needs an SD version that supports it.
 
 ## Bug fixes 🐞
 
