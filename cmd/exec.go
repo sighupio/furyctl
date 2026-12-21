@@ -30,9 +30,8 @@ import (
 )
 
 var (
-	errExecUsage    = errors.New("give the command after --, for example: furyctl exec -- kubectl get pods")
-	errExecPrintEnv = errors.New("--print-env runs no command, remove the command after --")
-	errExecMissing  = errors.New("run 'furyctl download dependencies' first")
+	errExecUsage   = errors.New("give the command after --, for example: furyctl exec -- kubectl get pods")
+	errExecMissing = errors.New("run 'furyctl download dependencies' first")
 
 	// A bundle of an older furyctl has no ansible wrapper scripts, and offline the download hint cannot work.
 	errExecMissingBundle = errors.New("the air-gapped bundle does not contain all the tools. A bundle of an " +
@@ -56,9 +55,7 @@ func NewExecCmd() *cobra.Command {
 			"The command runs in the current folder. Some tools read files there: for example, ansible reads " +
 			"ansible.cfg and hosts.yaml in the phase folders under .furyctl. To run them in a phase folder, give " +
 			"the path of the configuration file with -c. With --workdir, the command runs in that folder.\n" +
-			"With --print-env, furyctl runs no command. It prints the export lines of the same environment for a " +
-			"POSIX shell, for example bash or zsh. Give them to eval to use the pinned tools in the current shell " +
-			"until it exits. Your shell configuration runs before them, so it cannot put other versions first.\n" +
+			"To use the pinned tools in the current shell, for more than one command, use \"furyctl env\".\n" +
 			"If a tool is missing, run \"furyctl download dependencies\" first.",
 		Example: `  # Run the kubectl version of the cluster
   furyctl exec -- kubectl get nodes
@@ -77,26 +74,11 @@ func NewExecCmd() *cobra.Command {
   furyctl x -- sh -c 'kustomize build . | kubectl diff -f -'
 
   # Open a shell with the pinned tools in PATH. An interactive shell reads its configuration files,
-  # which can put other versions first in PATH: use --print-env for an interactive shell
+  # which can put other versions first in PATH: use "furyctl env" for an interactive shell
   furyctl x -- $SHELL
-
-  # Use the pinned tools in the current shell, until it exits
-  eval "$(furyctl x --print-env)"
 `,
 		PreRun: func(cmd *cobra.Command, _ []string) {
-			if err := viper.BindPFlags(cmd.Flags()); err != nil {
-				execFail(fmt.Errorf("error while binding flags: %w", err))
-			}
-
-			if err := flags.LoadAndMergeCommandFlags("exec"); err != nil {
-				execFail(fmt.Errorf("failed to load flags from configuration: %w", err))
-			}
-
-			// The terminal log of furyctl is stdout, so an info or warning line, for example of the
-			// air-gapped bundle, goes into the output of the command. --debug keeps all the lines.
-			if !viper.GetBool("debug") {
-				logrus.SetLevel(logrus.ErrorLevel)
-			}
+			toolsPreRun(cmd, flags.CommandExec)
 		},
 		Run: func(cmd *cobra.Command, args []string) {
 			// On success, syscall.Exec does not return: the command replaces furyctl.
@@ -106,27 +88,47 @@ func NewExecCmd() *cobra.Command {
 		},
 	}
 
-	execCmd.Flags().StringP("config", "c", "furyctl.yaml", "Path to the configuration file")
-	execCmd.Flags().StringP("bin-path", "b", "", "Path to the folder where all the dependencies' binaries are installed")
-	execCmd.Flags().String("distro-location", "", "Location where to download schemas, defaults and the "+
-		"distribution manifests from. It can either be a local path (eg: /path/to/distribution) or a remote URL "+
-		"(eg: git::git@github.com:sighupio/distribution?depth=1&ref=BRANCH_NAME). Any format supported by "+
-		"hashicorp/go-getter can be used")
-	execCmd.Flags().String("distro-patches", "", "Location where the distribution's user-made patches can be "+
-		"downloaded from. This can be either a local path (eg: /path/to/distro-patches) or a remote URL "+
-		"(eg: git::git@github.com:your-org/distro-patches?depth=1&ref=BRANCH_NAME). Any format supported by "+
-		"hashicorp/go-getter can be used. Patches within this location must be in a folder named after the "+
-		"distribution version (eg: v1.29.0) and must have the same structure as the distribution's repository")
-	execCmd.Flags().Bool("print-env", false, "Print the export lines of the environment for eval in a POSIX shell, "+
-		"and run no command")
-	airgap.RegisterFlags(execCmd)
+	addToolsFlags(execCmd)
 
 	return execCmd
 }
 
+// addToolsFlags adds the flags that select the pinned tools, the same for exec and env.
+func addToolsFlags(cmd *cobra.Command) {
+	cmd.Flags().StringP("config", "c", "furyctl.yaml", "Path to the configuration file")
+	cmd.Flags().StringP("bin-path", "b", "", "Path to the folder where all the dependencies' binaries are installed")
+	cmd.Flags().String("distro-location", "", "Location where to download schemas, defaults and the "+
+		"distribution manifests from. It can either be a local path (eg: /path/to/distribution) or a remote URL "+
+		"(eg: git::git@github.com:sighupio/distribution?depth=1&ref=BRANCH_NAME). Any format supported by "+
+		"hashicorp/go-getter can be used")
+	cmd.Flags().String("distro-patches", "", "Location where the distribution's user-made patches can be "+
+		"downloaded from. This can be either a local path (eg: /path/to/distro-patches) or a remote URL "+
+		"(eg: git::git@github.com:your-org/distro-patches?depth=1&ref=BRANCH_NAME). Any format supported by "+
+		"hashicorp/go-getter can be used. Patches within this location must be in a folder named after the "+
+		"distribution version (eg: v1.29.0) and must have the same structure as the distribution's repository")
+	airgap.RegisterFlags(cmd)
+}
+
+// toolsPreRun loads the flags of the command, from the command line and from the section of the configuration file.
+func toolsPreRun(cmd *cobra.Command, section string) {
+	if err := viper.BindPFlags(cmd.Flags()); err != nil {
+		execFail(fmt.Errorf("error while binding flags: %w", err))
+	}
+
+	if err := flags.LoadAndMergeCommandFlags(section); err != nil {
+		execFail(fmt.Errorf("failed to load flags from configuration: %w", err))
+	}
+
+	// The terminal log of furyctl is stdout, so an info or warning line, for example of the
+	// air-gapped bundle, goes into the output. --debug keeps all the lines.
+	if !viper.GetBool("debug") {
+		logrus.SetLevel(logrus.ErrorLevel)
+	}
+}
+
 // execFail writes err to stderr, in the format of the furyctl terminal log, and exits. The furyctl logs and
 // main.go write errors to stdout, where they would go into the pipe of the command, for example
-// `furyctl x -- kubectl get pods -o json | jq`.
+// `furyctl x -- kubectl get pods -o json | jq`, or into the eval of `furyctl env`.
 func execFail(err error) {
 	noTTY := viper.GetBool("no-tty")
 
@@ -144,13 +146,7 @@ func execFail(err error) {
 }
 
 func runExec(cmd *cobra.Command, args []string) error {
-	printEnv := viper.GetBool("print-env")
-
-	if printEnv && len(args) > 0 {
-		return errExecPrintEnv
-	}
-
-	if !printEnv && (cmd.ArgsLenAtDash() != 0 || len(args) == 0) {
+	if cmd.ArgsLenAtDash() != 0 || len(args) == 0 {
 		return errExecUsage
 	}
 
@@ -161,16 +157,6 @@ func runExec(cmd *cobra.Command, args []string) error {
 	dirs, env, err := pinnedToolDirs()
 	if err != nil {
 		return err
-	}
-
-	if printEnv {
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			fmt.Printf("export %s=%s\n", k, shellQuote(env[k]))
-		}
-
-		fmt.Printf("export PATH=%s:\"$PATH\"\n", shellQuote(strings.Join(dirs, string(os.PathListSeparator))))
-
-		return nil
 	}
 
 	for k, v := range env {
@@ -276,9 +262,4 @@ func pinnedToolDirs() ([]string, map[string]string, error) {
 	}
 
 	return dirs, env, nil
-}
-
-// shellQuote quotes s for a POSIX shell.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

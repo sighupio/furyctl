@@ -178,5 +178,12 @@ func GetSupportedFlags() SupportedFlags {
 			"distroLocation": FlagTypeString,
 			"distroPatches":  FlagTypeString,
 		},
+		CommandEnv: {
+			"airgapBundle":   FlagTypeString,
+			"forceExtract":   FlagTypeBool,
+			"binPath":        FlagTypeString,
+			"distroLocation": FlagTypeString,
+			"distroPatches":  FlagTypeString,
+		},
 	}
 }
