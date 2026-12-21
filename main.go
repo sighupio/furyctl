@@ -22,6 +22,7 @@ import (
 
 	"github.com/sighupio/furyctl/cmd"
 	"github.com/sighupio/furyctl/internal/app"
+	"github.com/sighupio/furyctl/internal/flags"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	statusx "github.com/sighupio/furyctl/internal/x/status"
@@ -62,7 +63,7 @@ func exec() int {
 	root := cmd.NewRootCmd()
 
 	// The release message would go into the output of the command of exec, or into the eval of env.
-	if c, _, err := root.Find(os.Args[1:]); err != nil || (c.Name() != "exec" && c.Name() != "env") {
+	if c, _, err := root.Find(os.Args[1:]); err != nil || (c.Name() != flags.CommandExec && c.Name() != flags.CommandEnv) {
 		wg.Go(func() { checkNewRelease(version) })
 	}
 

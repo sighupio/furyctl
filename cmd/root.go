@@ -126,7 +126,7 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				logPath := viper.GetString("log")
 
 				// The exec and env commands log nothing useful, so the default file for each call stays empty. --log still applies.
-				if logPath == "" && (cmd.Name() == "exec" || cmd.Name() == "env") {
+				if logPath == "" && (cmd.Name() == flags.CommandExec || cmd.Name() == flags.CommandEnv) {
 					logPath = os.DevNull
 				}
 
