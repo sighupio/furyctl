@@ -116,7 +116,7 @@ func TestRawNodesByHostnameErrors(t *testing.T) {
 // configuration declares them. The order matters because the previous
 // implementation returned the iteration order of a map, so two runs on the same
 // configuration could disagree.
-func TestExtractUsedArchitectures(t *testing.T) {
+func TestUsedArchitectures(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -152,15 +152,7 @@ func TestExtractUsedArchitectures(t *testing.T) {
 				}
 			})
 
-			infra := &Infrastructure{
-				furyctlConf: public.ImmutableKfdV1Alpha2{
-					Spec: public.Spec{
-						Infrastructure: public.SpecInfrastructure{Nodes: nodes},
-					},
-				},
-			}
-
-			assert.Equal(t, tc.want, infra.extractUsedArchitectures())
+			assert.Equal(t, tc.want, usedArchitectures(nodes))
 		})
 	}
 }

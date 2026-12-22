@@ -77,6 +77,7 @@ func GetSupportedFlags() SupportedFlags {
 			"outdir":           FlagTypeString,
 			"log":              FlagTypeString,
 			"gitProtocol":      FlagTypeString,
+			"sources":          FlagTypeString,
 		},
 		CommandApply: {
 			"phase":                  FlagTypeString,

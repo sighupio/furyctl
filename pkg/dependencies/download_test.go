@@ -4,7 +4,7 @@
 
 //go:build unit
 
-//nolint:testpackage // miseToolsForKind and materializeTool are unexported.
+//nolint:testpackage // miseToolsForKind, materializeTool and versionSource are unexported.
 package dependencies
 
 import (
@@ -150,4 +150,62 @@ func Test_materializeToolThroughSymlinkedBinPath(t *testing.T) {
 	target, err := os.Readlink(link)
 	require.NoError(t, err)
 	assert.False(t, filepath.IsAbs(target), "expected a relative link, got %q", target)
+}
+
+func TestModuleOCIRef(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name, sources, module, version, want string
+		wantOK                               bool
+	}{
+		{"git sources", "git", "auth", "v0.9.0", "", false},
+		{"semver module", "oci", "auth", "v0.9.0", "oci://registry.sighup.io/sd/modules/auth:v0.9.0", true},
+		{"opa is policy", "oci", "opa", "v1.19.0", "oci://registry.sighup.io/sd/modules/policy:v1.19.0", true},
+		{"rc tag", "oci", "ingress", "v5.3.0-rc.2", "oci://registry.sighup.io/sd/modules/ingress:v5.3.0-rc.2", true},
+		{"branch keeps git", "oci", "networking", "main", "", false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := moduleOCIRef(tc.sources, tc.module, tc.version)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func Test_versionSource(t *testing.T) {
+	t.Parallel()
+
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name, version, want string
+		wantOK              bool
+	}{
+		{"semver is a ref", "v4.3.0", "", false},
+		{"branch is a ref", "feat/new-dashboards", "", false},
+		{"absolute path", "/src/module-logging", "/src/module-logging", true},
+		{"relative path", "./module-logging", filepath.Join(wd, "module-logging"), true},
+		{"parent path", "../module-logging", filepath.Join(filepath.Dir(wd), "module-logging"), true},
+		{
+			"git URL", "git::https://github.com/sighupio/module-logging?ref=my-branch",
+			"git::https://github.com/sighupio/module-logging?ref=my-branch", true,
+		},
+		{"oci URL", "oci://mirror.example.com/sd/modules/logging:v5.5.0", "oci://mirror.example.com/sd/modules/logging:v5.5.0", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := versionSource(tc.version)
+			assert.Equal(t, tc.wantOK, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }

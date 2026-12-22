@@ -105,6 +105,29 @@ mise run test-most          # Generates coverage.out
 mise run show-coverage      # Opens coverage report in browser
 ```
 
+### Test changes to the distribution, modules and installers
+
+`--distro-location` gives the distribution from a local folder or a URL. furyctl copies a local folder without the dot files and folders at its top, for example `.git`.
+
+The version of each module and installer in `kfd.yaml` selects its source:
+
+| Version in `kfd.yaml` | Source | Example |
+|---|---|---|
+| A semver tag, rc tags included | The source that `--sources` resolves: `registry.sighup.io/sd` from SD v1.35.2, else git | `monitoring: v4.3.0` |
+| A path: it starts with `/`, `./` or `../`, relative to the working directory | The local folder, without its top dot folders | `logging: ../module-logging` |
+| A URL: it has `::` or `://` | The URL, as is | `logging: git::https://github.com/sighupio/module-logging?ref=my-branch` |
+| Any other value, for example a branch | git | `networking: main` |
+
+To test a change to one module, copy the distribution, set the version of that module to its local folder, and run furyctl with `--distro-location`. The other modules download from their usual source.
+
+The registry has only the published tags, rc tags included. If a semver tag is not in the registry, furyctl stops with an error. It does not try git.
+
+`--sources` (also `flags.global.sources` and `FURYCTL_SOURCES`) is a transition flag:
+
+- `auto` (the default) selects the source from `spec.distributionVersion` in `furyctl.yaml`. `--distro-location` does not change this selection.
+- `git` forces git and the `url` fields of the Immutable `immutable.yaml`, as in earlier releases.
+- `oci` forces the registry, also for SD versions older than v1.35.2.
+
 ## Code Standards
 
 ### Go Coding Standards
