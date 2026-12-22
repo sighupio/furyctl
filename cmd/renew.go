@@ -18,6 +18,7 @@ func NewRenewCmd() *cobra.Command {
 
 	renewCmd.AddCommand(renew.NewCertificatesCmd())
 	renewCmd.AddCommand(renew.NewKubeconfigsCmd())
+	renewCmd.AddCommand(renew.NewVPNServerCertificateCmd())
 
 	return renewCmd
 }

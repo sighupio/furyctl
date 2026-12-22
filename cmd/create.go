@@ -35,6 +35,7 @@ func NewCreateCmd() *cobra.Command {
 	createCmd.AddCommand(create.NewConfigCmd())
 	createCmd.AddCommand(create.NewPKICmd())
 	createCmd.AddCommand(create.NewSecretsCmd())
+	createCmd.AddCommand(create.NewVPNClientCmd())
 
 	return createCmd
 }

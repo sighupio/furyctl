@@ -20,6 +20,7 @@ func NewGetCmd() *cobra.Command {
 	getCmd.AddCommand(get.NewKubeconfigCmd())
 	getCmd.AddCommand(get.NewUpgradePathsCmd())
 	getCmd.AddCommand(get.NewSupportedVersionsCmd())
+	getCmd.AddCommand(get.NewVPNClientsCmd())
 
 	return getCmd
 }

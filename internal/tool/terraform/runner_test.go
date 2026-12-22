@@ -104,6 +104,36 @@ func Test_Runner_Version(t *testing.T) {
 	assert.Equal(t, "v1.2.3", got)
 }
 
+//nolint:paralleltest // it sets the shared log file of execx.
+func Test_Runner_StatePull(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "furyctl.log")
+
+	logFile, err := os.Create(logPath)
+	require.NoError(t, err)
+
+	previous := execx.LogFile
+	execx.LogFile = logFile
+
+	t.Cleanup(func() {
+		execx.LogFile = previous
+
+		require.NoError(t, logFile.Close())
+	})
+
+	r := terraform.NewRunner(execx.NewFakeExecutor("TestHelperProcess"), terraform.Paths{
+		Terraform: "terraform",
+		WorkDir:   test.MkdirTemp(t),
+	})
+
+	out, err := r.StatePull()
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"version":4,"secret_access_key":"not-in-the-log"}`, out, "only stdout, without the warning")
+
+	logged, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(logged), "not-in-the-log", "the state never reaches the log")
+}
+
 func TestHelperProcess(t *testing.T) {
 	args := os.Args
 
@@ -126,6 +156,10 @@ func TestHelperProcess(t *testing.T) {
 			fmt.Fprintf(os.Stdout, "v1.2.3")
 		case "output":
 			fmt.Fprintf(os.Stdout, `{"outputs":{"foo":{"sensitive":false,"value":"bar"}}}`)
+		case "state":
+			// A raw state with a secret in it, and a warning on stderr that must not reach the result.
+			fmt.Fprintf(os.Stdout, `{"version":4,"secret_access_key":"not-in-the-log"}`)
+			fmt.Fprintf(os.Stderr, "Warning: a warning")
 		default:
 			fmt.Fprintf(os.Stdout, "subcommand '%s' not found", subcmd)
 		}

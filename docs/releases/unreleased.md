@@ -2,6 +2,13 @@
 
 Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
+
+## New features 🌟
+
+### EKSCluster
+
+- [[#840](https://github.com/sighupio/furyctl/pull/840)] With a distribution that no longer ships furyagent, furyctl manages the VPN PKI in the VPN bucket and writes the client profiles itself. The new commands `create vpn-client`, `delete vpn-client`, `get vpn-clients` and `renew vpn-server-certificate` replace `furyagent configure openvpn-client`, and `apply` warns when the VPN server certificate expires within 30 days. With older distributions furyctl keeps using furyagent.
+
 ## Bug fixes 🐞
 
 ### Immutable

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 
 	"github.com/samber/lo"
@@ -29,15 +28,11 @@ import (
 	yamlx "github.com/sighupio/furyctl/pkg/x/yaml"
 )
 
-const vpnDefaultPort = 1194
-
 var (
 	ErrAWSS3BucketNotFound                   = errors.New("AWS S3 Bucket not found")
 	ErrAWSS3BucketRegionMismatch             = errors.New("AWS S3 Bucket region mismatch")
 	ErrCannotCreateTerraformStateAWSS3Bucket = errors.New("cannot create terraform state aws s3 bucket")
 	ErrEnsureTerraformStateAWSS3Bucket       = errors.New("cannot ensure terraform state aws s3 bucket is present")
-	bucketRegex                              = regexp.MustCompile("(?m)bucket\\s*=\\s*\"([^\"]+)\"")
-	serverIPRegex                            = regexp.MustCompile("(?m)public_ip\\s*=\\s*\"([^\"]+)\"")
 )
 
 type PreFlight struct {
@@ -261,6 +256,23 @@ func (p *PreFlight) regenVPNCerts() error {
 		return fmt.Errorf("error running terraform init: %w", err)
 	}
 
+	// In the native flow the distribution has no furyagent, so there is no furyagent.yml and no AWS
+	// key on disk.
+	if p.VPNConnector.IsNative() {
+		p.VPNConnector.SetNativeSource(vpn.StateSource(
+			p.TFRunnerInfra,
+			string(p.FuryctlConf.Spec.Region),
+			p.FuryctlConf.Spec.Infrastructure.Vpn,
+			p.AWSRunner,
+		))
+
+		if err := p.VPNConnector.GenerateCertificates(); err != nil {
+			return fmt.Errorf("error generating certificates: %w", err)
+		}
+
+		return nil
+	}
+
 	bucketName, err := p.getVPNBucketName()
 	if err != nil {
 		return fmt.Errorf("error getting vpn bucket name: %w", err)
@@ -324,35 +336,28 @@ func (p *PreFlight) regenVPNCerts() error {
 }
 
 func (p *PreFlight) getVPNBucketName() (string, error) {
-	out, err := p.TFRunnerInfra.State("show", "module.vpn[0].aws_s3_bucket.furyagent", "-no-color")
+	// Only the state, as before, because the furyagent flow does not use the outputs.
+	bucket, err := vpn.BucketName(p.TFRunnerInfra)
 	if err != nil {
 		return "", fmt.Errorf("error getting vpn bucket name: %w", err)
 	}
 
-	bucket := bucketRegex.FindStringSubmatch(out)
-
-	if len(bucket) < 2 { //nolint:mnd // we want to check the length of the regex match
-		return "", fmt.Errorf("error getting vpn bucket name: %w", err)
-	}
-
-	return bucket[1], nil
+	return bucket, nil
 }
 
+// getVPNServers returns the servers as furyagent wants them, "<ip>:<port>".
 func (p *PreFlight) getVPNServers() ([]string, error) {
-	var servers []string
-
-	port := int(lo.FromPtrOr(p.FuryctlConf.Spec.Infrastructure.Vpn.Port, vpnDefaultPort))
-
-	for i := range *p.FuryctlConf.Spec.Infrastructure.Vpn.Instances {
-		out, err := p.TFRunnerInfra.State("show", fmt.Sprintf("module.vpn[0].aws_eip.vpn[%d]", i), "-no-color")
-		if err != nil {
-			return servers, fmt.Errorf("error getting vpn instance: %w", err)
-		}
-
-		servers = append(servers, serverIPRegex.FindStringSubmatch(out)[1]+":"+strconv.Itoa(port))
+	servers, err := vpn.Servers(p.TFRunnerInfra, p.FuryctlConf.Spec.Infrastructure.Vpn)
+	if err != nil {
+		return nil, fmt.Errorf("error getting vpn servers: %w", err)
 	}
 
-	return servers, nil
+	out := make([]string, 0, len(servers))
+	for _, s := range servers {
+		out = append(out, s.Host+":"+strconv.Itoa(s.Port))
+	}
+
+	return out, nil
 }
 
 func (p *PreFlight) getOperatorName() string {
