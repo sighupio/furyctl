@@ -124,15 +124,6 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				execx.LogDir = filepath.Join(outDir, ".furyctl", "logs")
 				gogetterx.OCICacheDir = filepath.Join(outDir, ".furyctl", "oci-cache")
 
-				switch sources := viper.GetString("sources"); sources {
-				case dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI:
-					dist.Sources = sources
-
-				default:
-					logrus.Fatalf("invalid sources %q (--sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES): "+
-						"options are %s, %s, %s", sources, dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI)
-				}
-
 				// Configure the logging options. Set the logging target (stdout or a file).
 				// Note that we can't move this upper because we depend on calculating the workdir and outdir first.
 				logPath := viper.GetString("log")
@@ -171,6 +162,22 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				https := viper.GetBool("https")
 				if !https {
 					logrus.Warn("The --https flag is deprecated and https is the default, if you want to use SSH protocol to download repositories use --git-protocol ssh")
+				}
+
+				// The first load ran before the change of directory, so it did not read the furyctl.yaml of --workdir.
+				if viper.GetString("workdir") != "" {
+					if err := flags.LoadAndMergeGlobalFlagsFromArgs(); err != nil {
+						logrus.Fatalf("%v", err)
+					}
+				}
+
+				switch sources := viper.GetString("sources"); sources {
+				case dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI:
+					dist.Sources = sources
+
+				default:
+					logrus.Fatalf("invalid sources %q (--sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES): "+
+						"options are %s, %s, %s", sources, dist.SourcesAuto, dist.SourcesGit, dist.SourcesOCI)
 				}
 
 				// The command line flag prints its own deprecation message. Stderr, like that message, keeps
