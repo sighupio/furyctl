@@ -28,6 +28,8 @@ const (
 	CommandConnect  = "connect"
 	CommandRenew    = "renew"
 	CommandDump     = "dump"
+	CommandExec     = "exec"
+	CommandEnv      = "env"
 )
 
 // Static error definitions for linting compliance.

@@ -4,11 +4,12 @@
 
 //go:build unit
 
-//nolint:testpackage // miseToolsForKind and materializeTool are unexported.
+//nolint:testpackage // miseToolsForKind, materializeTool and writeAnsibleWrappers are unexported.
 package dependencies
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -150,4 +151,45 @@ func Test_materializeToolThroughSymlinkedBinPath(t *testing.T) {
 	target, err := os.Readlink(link)
 	require.NoError(t, err)
 	assert.False(t, filepath.IsAbs(target), "expected a relative link, got %q", target)
+}
+
+func Test_writeAnsibleWrappers(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "bin", "ansible", "2.21.0")
+	venvBin := filepath.Join(dir, "venv", "bin")
+	require.NoError(t, os.MkdirAll(venvBin, 0o755))
+
+	// The fake python prints the entry point, the arguments and the collections path that it gets.
+	python := "#!/bin/sh\nprintf '%s|' \"$ANSIBLE_COLLECTIONS_PATH\" \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(venvBin, "python"), []byte(python), 0o755))
+
+	for _, f := range []string{"ansible", "ansible-playbook", "pip"} {
+		require.NoError(t, os.WriteFile(filepath.Join(venvBin, f), nil, 0o755))
+	}
+
+	require.NoError(t, writeAnsibleWrappers(dir, venvBin))
+
+	entries, err := os.ReadDir(filepath.Join(dir, "bin"))
+	require.NoError(t, err)
+
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+
+	assert.Equal(t, []string{"ansible", "ansible-playbook"}, names)
+
+	// The wrappers use paths relative to themselves, so they still work after an air-gapped bundle moves.
+	moved := filepath.Join(tmp, "moved")
+	require.NoError(t, os.Rename(filepath.Join(tmp, "bin"), moved))
+
+	wrapperDir := ToolDir(moved, "ansible", "2.21.0")
+
+	out, err := exec.Command(filepath.Join(wrapperDir, "ansible-playbook"), "a b", "c").Output()
+	require.NoError(t, err)
+
+	d := wrapperDir + "/.."
+	assert.Equal(t, d+"/collections|"+d+"/venv/bin/ansible-playbook|a b|c|", string(out))
 }

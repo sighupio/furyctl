@@ -45,6 +45,8 @@ func TestMergeIntoViper_CommandSections(t *testing.T) {
 		{flags.CommandConnect, "profile", "profile"},
 		{flags.CommandRenew, "distroLocation", "distro-location"},
 		{flags.CommandDump, "distroPatches", "distro-patches"},
+		{flags.CommandExec, "airgapBundle", "airgap-bundle"},
+		{flags.CommandEnv, "binPath", "bin-path"},
 	}
 
 	for _, tc := range tests {

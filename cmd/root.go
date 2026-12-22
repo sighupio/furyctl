@@ -124,6 +124,12 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				// Configure the logging options. Set the logging target (stdout or a file).
 				// Note that we can't move this upper because we depend on calculating the workdir and outdir first.
 				logPath := viper.GetString("log")
+
+				// The exec and env commands log nothing useful, so the default file for each call stays empty. --log still applies.
+				if logPath == "" && (cmd.Name() == flags.CommandExec || cmd.Name() == flags.CommandEnv) {
+					logPath = os.DevNull
+				}
+
 				if logPath != "stdout" {
 					if logPath == "" {
 						rndNum, err := rand.Int(rand.Reader, big.NewInt(logRndCeil))
@@ -253,6 +259,8 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 	rootCmd.AddCommand(NewDiffCmd())
 	rootCmd.AddCommand(NewDownloadCmd())
 	rootCmd.AddCommand(NewDumpCmd())
+	rootCmd.AddCommand(NewEnvCmd())
+	rootCmd.AddCommand(NewExecCmd())
 	rootCmd.AddCommand(NewGetCmd())
 	rootCmd.AddCommand(NewLegacyCmd())
 	rootCmd.AddCommand(NewValidateCmd())
