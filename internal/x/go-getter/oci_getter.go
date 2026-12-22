@@ -26,6 +26,7 @@ import (
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/cache"
 	"github.com/oras-project/oras-go/v3/content/oci"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/properties"
@@ -47,6 +48,9 @@ const (
 	retryMinWait       = 200 * time.Millisecond
 	retryMaxWait       = 2 * time.Second
 	retryMaxRetryAfter = 5 * time.Second
+
+	// The reads of one blob: the first, one after a repair, and one after a parallel furyctl stored the blob.
+	storeReads = 3
 )
 
 var (
@@ -171,8 +175,21 @@ func (g *OCIGetter) Get(dst string, u *url.URL) error {
 		target = cache.CacheReadOnlyTarget(repo, store)
 	}
 
-	desc, raw, err := oras.FetchBytes(ctx, target, tag, oras.DefaultFetchBytesOptions)
-	if err != nil {
+	var (
+		desc ocispec.Descriptor
+		raw  []byte
+	)
+
+	if err := readThroughStore(ctx, store,
+		func() (ocispec.Descriptor, error) { return repo.Resolve(ctx, tag) },
+		func() error {
+			var err error
+
+			desc, raw, err = oras.FetchBytes(ctx, target, tag, oras.DefaultFetchBytesOptions)
+
+			return err //nolint:wrapcheck // Wrapped below.
+		},
+	); err != nil {
 		return fmt.Errorf("%w: cannot get the manifest of %s: %w", ErrOCI, ref, err)
 	}
 
@@ -183,14 +200,53 @@ func (g *OCIGetter) Get(dst string, u *url.URL) error {
 
 	logrus.Debugf("oci: %s is %s, layer %s", ref, desc.Digest, layer.Digest)
 
-	err = g.extract(target, layer, dst)
+	return readThroughStore(ctx, store,
+		func() (ocispec.Descriptor, error) { return layer, nil },
+		func() error { return g.extract(target, layer, dst) },
+	)
+}
 
-	// A damaged blob in the store fails every run: remove it and download it again.
-	if store != nil && errors.Is(err, content.ErrMismatchedDigest) {
-		logrus.Warnf("The cached layer %s is damaged, furyctl downloads it again", layer.Digest)
+// readThroughStore runs read again when the store can be the cause of its error:
+//   - A parallel furyctl stored the blob after read did not find it. The next read gets it from the store.
+//   - The blob in the store is damaged, which fails every run. It is removed, and the next read downloads it.
+//
+// The two can occur one after the other, when a parallel furyctl repairs the same blob.
+// The function blob gives the descriptor of the blob, and runs only when the blob is damaged.
+func readThroughStore(
+	ctx context.Context,
+	store *oci.Storage,
+	blob func() (ocispec.Descriptor, error),
+	read func() error,
+) error {
+	if store == nil {
+		return read()
+	}
 
-		if delErr := store.Delete(ctx, layer); delErr == nil {
-			err = g.extract(target, layer, dst)
+	var err error
+
+	for range storeReads {
+		err = read()
+
+		switch {
+		case errors.Is(err, errdef.ErrAlreadyExists):
+
+		case errors.Is(err, content.ErrMismatchedDigest),
+			errors.Is(err, content.ErrTrailingData),
+			errors.Is(err, io.ErrUnexpectedEOF):
+			desc, blobErr := blob()
+			if blobErr != nil {
+				return err
+			}
+
+			// ErrNotFound: a parallel furyctl removed the blob first, or the download was damaged.
+			if delErr := store.Delete(ctx, desc); delErr != nil && !errors.Is(delErr, errdef.ErrNotFound) {
+				return err
+			}
+
+			logrus.Warnf("The blob %s is damaged, furyctl removed it from the cache", desc.Digest)
+
+		default:
+			return err
 		}
 	}
 

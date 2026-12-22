@@ -12,6 +12,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,8 @@ import (
 	gogetter "github.com/hashicorp/go-getter"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content/oci"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +41,16 @@ type testRegistry struct {
 	mediaType map[string]string // "<repo>:<tag>" -> manifest media type.
 	blobs     map[digest.Digest][]byte
 	blobGets  atomic.Int32
-	status    int // When set, every manifest request returns it.
+	status    int               // When set, every manifest request returns it.
+	beforeGet func(body []byte) // When set, runs before each manifest or blob is sent.
+}
+
+func (r *testRegistry) send(w http.ResponseWriter, req *http.Request, body []byte) {
+	if r.beforeGet != nil && req.Method == http.MethodGet {
+		r.beforeGet(body)
+	}
+
+	_, _ = w.Write(body)
 }
 
 func (r *testRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -60,7 +72,7 @@ func (r *testRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 		w.Header().Set("Content-Type", r.mediaType[repo+":"+ref])
 		w.Header().Set("Docker-Content-Digest", digest.FromBytes(body).String())
-		_, _ = w.Write(body)
+		r.send(w, req, body)
 
 		return
 	}
@@ -75,7 +87,7 @@ func (r *testRegistry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		_, _ = w.Write(body)
+		r.send(w, req, body)
 
 		return
 	}
@@ -214,32 +226,120 @@ func TestOCIGetterExtractsSourceArtifact(t *testing.T) {
 	assert.Equal(t, int32(1), reg.blobGets.Load(), "the second pull must not download the layer")
 }
 
+// cachedBlob gives the path of body in the blob store.
+func cachedBlob(cacheDir string, body []byte) string {
+	return filepath.Join(cacheDir, "blobs", "sha256", digest.FromBytes(body).Encoded())
+}
+
 func TestOCIGetterReplacesDamagedBlob(t *testing.T) {
+	t.Parallel()
+
+	damages := map[string]func(b []byte) []byte{
+		"same size":  func(b []byte) []byte { return make([]byte, len(b)) },
+		"truncated":  func(b []byte) []byte { return b[:len(b)/2] },
+		"empty":      func(_ []byte) []byte { return nil },
+		"extra data": func(b []byte) []byte { return append(bytes.Clone(b), 'x') },
+	}
+
+	for name, damage := range damages {
+		for _, blob := range []string{"layer", "manifest"} {
+			t.Run(blob+" "+name, func(t *testing.T) {
+				t.Parallel()
+
+				reg, host := newTestRegistry(t)
+				cacheDir := t.TempDir()
+
+				require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, filepath.Join(t.TempDir(), "data")))
+
+				body := reg.manifests["sd/distribution:v1.36.1"]
+				if blob == "layer" {
+					for _, body = range reg.blobs { // The registry has only this layer.
+					}
+				}
+
+				// The store writes read-only blobs.
+				p := cachedBlob(cacheDir, body)
+				require.NoError(t, os.Remove(p))
+				require.NoError(t, os.WriteFile(p, damage(body), 0o600))
+
+				dst := filepath.Join(t.TempDir(), "data")
+				require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, dst))
+				assert.FileExists(t, filepath.Join(dst, "kfd.yaml"))
+
+				got, err := os.ReadFile(p)
+				require.NoError(t, err)
+				assert.Equal(t, body, got, "the store must have the good blob again")
+			})
+		}
+	}
+}
+
+// A parallel furyctl with the same outdir can store a blob after this run finds that the store does not have it.
+func TestOCIGetterParallelRunStoresBlobFirst(t *testing.T) {
 	t.Parallel()
 
 	reg, host := newTestRegistry(t)
 	cacheDir := t.TempDir()
+	stored := 0
 
-	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, filepath.Join(t.TempDir(), "data")))
-
-	damaged := 0
-
-	for d, b := range reg.blobs {
-		p := filepath.Join(cacheDir, "blobs", d.Algorithm().String(), d.Encoded())
-		// The store writes read-only blobs.
-		if err := os.Remove(p); err == nil {
-			require.NoError(t, os.WriteFile(p, make([]byte, len(b)), 0o600))
-
-			damaged++
+	reg.beforeGet = func(body []byte) {
+		p := cachedBlob(cacheDir, body)
+		if os.MkdirAll(filepath.Dir(p), 0o755) == nil && os.WriteFile(p, body, 0o600) == nil {
+			stored++
 		}
 	}
-
-	require.Equal(t, 1, damaged)
 
 	dst := filepath.Join(t.TempDir(), "data")
 	require.NoError(t, ociGet(t, host, "sd/distribution:v1.36.1", cacheDir, dst))
 	assert.FileExists(t, filepath.Join(dst, "kfd.yaml"))
-	assert.Equal(t, int32(2), reg.blobGets.Load(), "the damaged layer must be downloaded again")
+	assert.Equal(t, 2, stored, "the manifest and the layer")
+}
+
+// The errors that read gives when a parallel furyctl repairs the same damaged blob.
+func TestReadThroughStoreWithParallelRepair(t *testing.T) {
+	t.Parallel()
+
+	blob := []byte("blob")
+	desc := ocispec.Descriptor{Digest: digest.FromBytes(blob), Size: int64(len(blob))}
+	errOther := errors.New("other")
+
+	tests := []struct {
+		name      string
+		inStore   bool // The damaged blob is still in the store when this run removes it.
+		errs      []error
+		wantReads int
+		wantErr   error
+	}{
+		{"the other run removed the blob", false, []error{io.ErrUnexpectedEOF, nil}, 2, nil},
+		{"the other run stored the blob first", true, []error{io.ErrUnexpectedEOF, errdef.ErrAlreadyExists, nil}, 3, nil},
+		{"always damaged", false, []error{io.ErrUnexpectedEOF, io.ErrUnexpectedEOF, io.ErrUnexpectedEOF, nil}, 3, io.ErrUnexpectedEOF},
+		{"another error", true, []error{errOther, nil}, 1, errOther},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store, err := oci.NewStorage(t.TempDir())
+			require.NoError(t, err)
+
+			if tc.inStore {
+				require.NoError(t, store.Push(context.Background(), desc, bytes.NewReader(blob)))
+			}
+
+			reads := 0
+			err = readThroughStore(context.Background(), store,
+				func() (ocispec.Descriptor, error) { return desc, nil },
+				func() error {
+					reads++
+
+					return tc.errs[reads-1]
+				})
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantReads, reads)
+		})
+	}
 }
 
 func TestOCIGetterWithoutCache(t *testing.T) {
