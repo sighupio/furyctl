@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
@@ -48,7 +49,8 @@ func ResolveSources(sources, distributionVersion string) string {
 		return sources
 	}
 
-	if idist.HasFeature(config.KFD{Version: distributionVersion}, idist.FeatureOCIArtifacts) {
+	if releaseRegexp.MatchString(distributionVersion) &&
+		idist.HasFeature(config.KFD{Version: distributionVersion}, idist.FeatureOCIArtifacts) {
 		return SourcesOCI
 	}
 
@@ -58,11 +60,7 @@ func ResolveSources(sources, distributionVersion string) string {
 // OCIRef gives oci://registry.sighup.io/sd/<repo>:<version> when sources is oci and version is semver.
 // Any other version, for example a branch, keeps git.
 func OCIRef(sources, repo, version string) (string, bool) {
-	if sources != SourcesOCI {
-		return "", false
-	}
-
-	if _, err := semver.NewVersion(version); err != nil {
+	if sources != SourcesOCI || !releaseRegexp.MatchString(version) {
 		return "", false
 	}
 
@@ -81,6 +79,9 @@ var (
 	// Sources is the value of --sources. The root command sets it one time at start, as execx.LogDir, and
 	// DoDownload changes auto to the resolved source before anything reads it.
 	Sources = SourcesAuto //nolint:gochecknoglobals // See above.
+
+	// A full semver tag. The NewVersion function also accepts a branch or a commit that starts with a number.
+	releaseRegexp = regexp.MustCompile("^" + semver.Regex + "$")
 
 	ErrCannotDownloadDistribution = errors.New("cannot download distribution")
 	ErrChangingFilePermissions    = errors.New("error changing file permissions")
