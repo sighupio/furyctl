@@ -38,6 +38,9 @@ var (
 	ErrFlatcarArtifactsNotFound  = errors.New("flatcar artifacts not found for architecture")
 	ErrImmutableConfigMalformed  = errors.New("immutable furyctl config is malformed")
 	ErrChecksumMismatch          = errors.New("checksum mismatch")
+	ErrLocalFileOutsideConfigDir = errors.New(
+		"the path of a local file must be relative to the folder of the configuration file and stay inside it",
+	)
 )
 
 type immutableManifest struct {
@@ -178,6 +181,40 @@ func rawNodesByHostname(conf map[any]any) (map[string]any, error) {
 	}
 
 	return byHostname, nil
+}
+
+// normalizeLocalFiles prepares the "local" paths in the storage of a node for Butane.
+// The template mapper makes the values that start with "./" or "../" absolute, and Butane joins each path
+// to its files directory. Without this step, "./x" becomes <dir>/<dir>/x and "../x" gives a misleading error.
+func normalizeLocalFiles(storage any) error {
+	switch value := storage.(type) {
+	case []any:
+		for _, item := range value {
+			if err := normalizeLocalFiles(item); err != nil {
+				return err
+			}
+		}
+
+	case map[any]any:
+		if local, ok := value["local"].(string); ok {
+			if !filepath.IsLocal(local) {
+				return fmt.Errorf("%w: %q", ErrLocalFileOutsideConfigDir, local)
+			}
+
+			// Not filepath.Clean: it breaks the dynamic values, for example {env://NAME}.
+			value["local"] = strings.TrimPrefix(local, "./")
+		}
+
+		for _, item := range value {
+			if err := normalizeLocalFiles(item); err != nil {
+				return err
+			}
+		}
+
+	default:
+	}
+
+	return nil
 }
 
 // loadRawNodes reads the furyctl.yaml from disk and indexes its nodes by hostname.
@@ -380,6 +417,12 @@ func (i *Infrastructure) renderButaneTemplates() error {
 			return fmt.Errorf("%w: no configuration found for node %q", ErrImmutableConfigMalformed, node.Hostname)
 		}
 
+		if nodeMap, ok := rawNode.(map[any]any); ok {
+			if err := normalizeLocalFiles(nodeMap["storage"]); err != nil {
+				return fmt.Errorf("error in the storage configuration of node %s: %w", node.Hostname, err)
+			}
+		}
+
 		sshPublicKeyContent, err := i.getSSHPublicKeyContent()
 		if err != nil {
 			return fmt.Errorf("error getting SSH public key content: %w", err)
@@ -469,6 +512,7 @@ func (i *Infrastructure) generateInstallFlatcarIgnitionFiles() error {
 	// Create butane runner.
 	runner := butane.NewRunner()
 	runner.SetPretty(true)
+	runner.SetFilesDir(filepath.Dir(i.paths.ConfigPath))
 
 	for _, node := range i.furyctlConf.Spec.Infrastructure.Nodes {
 		logrus.Debugf("Generating install-flatcar butane for %s", node.Hostname)
@@ -566,8 +610,8 @@ func (i *Infrastructure) generateInstallFlatcarIgnitionFiles() error {
 	return nil
 }
 
-// Convert Butane YAML to Ignition JSON for a node.
-func convertButaneToIgnition(butanePath, ignitionPath string) error {
+// Convert Butane YAML to Ignition JSON for a node. The local files are relative to filesDir.
+func convertButaneToIgnition(butanePath, ignitionPath, filesDir string) error {
 	// 1. Read Butane file.
 	butaneContent, err := os.ReadFile(butanePath)
 	if err != nil {
@@ -577,6 +621,7 @@ func convertButaneToIgnition(butanePath, ignitionPath string) error {
 	// 2. Create Butane runner.
 	runner := butane.NewRunner()
 	runner.SetPretty(true)
+	runner.SetFilesDir(filesDir)
 
 	// 3. Convert Butane YAML to Ignition JSON.
 	ignitionJSON, report, err := runner.ConvertWithReport(butaneContent)
@@ -614,12 +659,14 @@ func (i *Infrastructure) generateNodeIgnition(node public.SpecInfrastructureNode
 	installFlatcarIgnitionPath := filepath.Join(macDir, "install-flatcar.json")
 	nodeConfigurationIgnitionPath := filepath.Join(macDir, "node-configuration.json")
 
+	filesDir := filepath.Dir(i.paths.ConfigPath)
+
 	// 2. Convert Butane to Ignition for both install and node configuration.
-	if err := convertButaneToIgnition(installFlatcarButanePath, installFlatcarIgnitionPath); err != nil {
+	if err := convertButaneToIgnition(installFlatcarButanePath, installFlatcarIgnitionPath, filesDir); err != nil {
 		return fmt.Errorf("error generating install flatcar ignition for node %s: %w", node.Hostname, err)
 	}
 
-	if err := convertButaneToIgnition(nodeConfigurationButanePath, nodeConfigurationIgnitionPath); err != nil {
+	if err := convertButaneToIgnition(nodeConfigurationButanePath, nodeConfigurationIgnitionPath, filesDir); err != nil {
 		return fmt.Errorf("error generating node configuration ignition for node %s: %w", node.Hostname, err)
 	}
 
