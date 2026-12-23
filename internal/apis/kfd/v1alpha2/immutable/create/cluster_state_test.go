@@ -35,7 +35,7 @@ func TestClusterStateAssess(t *testing.T) {
 		{
 			name:        "empty, a first apply",
 			state:       clusterState{Unreachable: []string{"cp1", "cp2", "w1", "w2"}},
-			warnContain: "could not read these hosts: cp1, cp2, w1, w2. It continues as if the cluster does not exist",
+			warnContain: "could not read these hosts: cp1, cp2, w1, w2. A first apply gives this message",
 		},
 		{
 			name:  "provisioned, every host answers and holds no cluster",
@@ -251,12 +251,10 @@ func TestHostsAnswerPlaybookErrorWithNoState(t *testing.T) {
 	errPlaybook := errors.New("exit status 250")
 	hosts := []string{"cp1"}
 
-	_, warning, err := hostsAnswer(clusterState{}, false, errPlaybook, "fetch-admin-conf-playbook.yaml", hosts, hosts)
+	_, err := hostsAnswer(clusterState{}, false, errPlaybook, "fetch-admin-conf-playbook.yaml", hosts, hosts)
 	require.ErrorIs(t, err, errPlaybook)
-	assert.Empty(t, warning)
 
-	answer, warning, err := hostsAnswer(clusterState{}, false, errPlaybook, preflightx.LegacyVerifyPlaybook, hosts, hosts)
+	answer, err := hostsAnswer(clusterState{}, false, errPlaybook, preflightx.LegacyVerifyPlaybook, hosts, hosts)
 	require.NoError(t, err)
 	assert.False(t, answer)
-	assert.Contains(t, warning, "could not read these control plane hosts: cp1")
 }
