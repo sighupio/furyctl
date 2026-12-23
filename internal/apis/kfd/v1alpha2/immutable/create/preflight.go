@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/public"
 	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/supported"
 	"github.com/sighupio/furyctl/internal/cluster"
+	parserx "github.com/sighupio/furyctl/internal/parser"
 	"github.com/sighupio/furyctl/internal/state"
 	"github.com/sighupio/furyctl/internal/tool/ansible"
 	"github.com/sighupio/furyctl/internal/tool/kubectl"
@@ -129,9 +131,7 @@ func (p *PreFlight) Exec(renderedConfig map[string]any) (*Status, error) {
 	status.ClusterExists = kc.ClusterExists
 
 	if errors.Is(err, errNoAdminConf) {
-		kubeconfig, apiAnswers := p.earlierKubeconfig()
-
-		noClusterWarning, err := assessNoCluster(kubeconfig, apiAnswers, p.upgradeEnabled)
+		noClusterWarning, err := p.checkNoCluster()
 		if err != nil {
 			return status, err
 		}
@@ -514,15 +514,18 @@ func (p *PreFlight) runAdminConfPlaybook(name string) error {
 	return err
 }
 
-// earlierKubeconfig gives the admin.conf that the kubernetes phase of an earlier apply saved, and
-// whether its API answers. The path is empty when there is no such file.
-func (p *PreFlight) earlierKubeconfig() (string, bool) {
-	f := path.Join(p.paths.WorkDir, cluster.OperationPhaseKubernetes, "admin.conf")
-	if _, err := os.Stat(f); err != nil {
-		return "", false
+// checkNoCluster looks for a cluster in the kubeconfig that the kubernetes phase of an earlier apply saved.
+func (p *PreFlight) checkNoCluster() (string, error) {
+	kubeconfig := path.Join(p.paths.WorkDir, cluster.OperationPhaseKubernetes, "admin.conf")
+
+	// The address can be a dynamic value, for example "{env://API_ADDRESS}".
+	address, err := parserx.NewConfigParser(filepath.Dir(p.paths.ConfigPath)).
+		ParseMultipleDynamicValues(p.furyctlConf.Spec.Kubernetes.ControlPlane.Address)
+	if err != nil {
+		return "", fmt.Errorf("error parsing the control plane address: %w", err)
 	}
 
-	return f, p.kubeRunner.VersionProbe(f) == nil
+	return assessNoCluster(kubeconfig, probeSavedKubeconfig(kubeconfig, address), p.upgradeEnabled)
 }
 
 // controlPlaneHosts gives the hosts that this check probes. Its inventory holds the

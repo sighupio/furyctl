@@ -126,14 +126,14 @@ func (s clusterState) unreachableError(controlPlane []string) error {
 }
 
 // assessNoCluster decides what to do when no control plane host gave admin.conf. The kubeconfig is
-// the file that the kubernetes phase of an earlier apply saved, empty when there is none, and
-// apiAnswers is true when its API answers. An answer means that the cluster exists, and to
-// continue would apply it as a first install, without the checks of the stored configuration.
-func assessNoCluster(kubeconfig string, apiAnswers, upgrade bool) (string, error) {
+// the file that an earlier apply saved, and probeErr is the result of probeSavedKubeconfig. No error
+// means that the cluster exists, and to continue would apply it as a first install, without the
+// checks of the stored configuration.
+func assessNoCluster(kubeconfig string, probeErr error, upgrade bool) (string, error) {
 	switch {
-	case apiAnswers:
+	case probeErr == nil:
 		return "", fmt.Errorf(
-			"%w: no control plane host gives its kubeconfig, but the Kubernetes API answers with %s. "+
+			"%w: no control plane host gives its kubeconfig, but the Kubernetes API of %s answers. "+
 				"Make sure that this machine reaches the hosts over SSH, then apply again",
 			errClusterUnreachable,
 			kubeconfig,
@@ -146,15 +146,16 @@ func assessNoCluster(kubeconfig string, apiAnswers, upgrade bool) (string, error
 			errClusterUnreachable,
 		)
 
-	case kubeconfig != "":
-		return fmt.Sprintf(
-			"The kubeconfig of an earlier apply, %s, does not reach the Kubernetes API. furyctl continues "+
-				"as if the cluster does not exist.",
-			kubeconfig,
-		), nil
+	case errors.Is(probeErr, os.ErrNotExist):
+		return "", nil
 
 	default:
-		return "", nil
+		return fmt.Sprintf(
+			"The kubeconfig of an earlier apply, %s, does not show that the cluster exists: %v. furyctl "+
+				"continues as if the cluster does not exist.",
+			kubeconfig,
+			probeErr,
+		), nil
 	}
 }
 
