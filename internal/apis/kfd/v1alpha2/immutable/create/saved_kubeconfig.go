@@ -58,13 +58,10 @@ func probeSavedKubeconfig(file, address string) error {
 			errOtherCluster, saved.Server, address)
 	}
 
-	ca, err := base64.StdEncoding.DecodeString(saved.CA)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errSavedKubeconfig, err)
-	}
-
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
+
+	ca, err := base64.StdEncoding.DecodeString(saved.CA)
+	if err != nil || !roots.AppendCertsFromPEM(ca) {
 		return errSavedKubeconfig
 	}
 
@@ -84,9 +81,8 @@ func probeAPI(server string, roots *x509.CertPool) error {
 	}
 
 	client := &http.Client{Transport: &http.Transport{
-		Proxy:             http.ProxyFromEnvironment,
-		TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		DisableKeepAlives: true,
+		Proxy:           http.ProxyFromEnvironment,
+		TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 	}}
 
 	resp, err := client.Do(req)

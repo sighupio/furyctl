@@ -74,7 +74,7 @@ func (s clusterState) assess(controlPlane []string) (string, error) {
 
 	case len(s.Reachable) == 0:
 		return fmt.Sprintf(
-			"furyctl could not read these hosts: %s. It continues as if the cluster does not exist. "+
+			"furyctl could not read these hosts: %s. "+
 				"A first apply gives this message, because the infrastructure phase creates those "+
 				"hosts. If the cluster is there, stop furyctl and make sure that these hosts answer.",
 			strings.Join(s.Unreachable, ", "),
@@ -82,8 +82,8 @@ func (s clusterState) assess(controlPlane []string) (string, error) {
 
 	case len(s.Unreachable) > 0:
 		return fmt.Sprintf(
-			"furyctl could not read these hosts: %s. The other hosts answer and hold no cluster, "+
-				"so furyctl continues, and the infrastructure phase boots the hosts that do not answer.",
+			"furyctl could not read these hosts: %s. The other hosts answer and hold no cluster. "+
+				"The infrastructure phase boots the hosts that do not answer.",
 			strings.Join(s.Unreachable, ", "),
 		), nil
 
@@ -151,8 +151,7 @@ func assessNoCluster(kubeconfig string, probeErr error, upgrade bool) (string, e
 
 	default:
 		return fmt.Sprintf(
-			"The kubeconfig of an earlier apply, %s, does not show that the cluster exists: %v. furyctl "+
-				"continues as if the cluster does not exist.",
+			"The kubeconfig of an earlier apply, %s, does not show that the cluster exists: %v",
 			kubeconfig,
 			probeErr,
 		), nil

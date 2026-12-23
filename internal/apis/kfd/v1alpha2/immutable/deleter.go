@@ -390,10 +390,7 @@ func (c *ClusterDeleter) kubeconfig() error {
 		return err
 	}
 
-	kc, err := pf.FetchKubeconfig()
-	if kc.HostsWarning != "" {
-		logrus.Warn(kc.HostsWarning)
-	}
+	_, err = pf.FetchKubeconfig()
 
 	return err //nolint:wrapcheck // Delete wraps it with ErrAPIUnreachable.
 }
