@@ -8,6 +8,8 @@ package create
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/samber/lo"
@@ -179,4 +181,129 @@ func TestDownloadAssetsSkippedWhenNoNodeBoots(t *testing.T) {
 
 	require.NoError(t, newInfra(true).downloadAssets([]string{"x86-64"}))
 	require.ErrorContains(t, newInfra(false).downloadAssets([]string{"x86-64"}), "error getting immutable assets")
+}
+
+// TestLocalFilesInNodeIgnition renders the node through the templates, because the template mapper
+// changes the relative paths before Butane reads them.
+func TestLocalFilesInNodeIgnition(t *testing.T) {
+	t.Parallel()
+
+	const node = "node01.example.com"
+
+	generate := func(t *testing.T, contents string) (string, string, error) {
+		t.Helper()
+
+		root := t.TempDir()
+		configDir := filepath.Join(root, "config")
+		distroDir := filepath.Join(root, "distro")
+		workDir := filepath.Join(root, "work")
+		butaneDir := filepath.Join(distroDir, "templates", "infrastructure", "immutable", "butane")
+
+		for path, content := range map[string]string{
+			filepath.Join(root, "outside.conf"):             "outside",
+			filepath.Join(configDir, "id.pub"):              "ssh-ed25519 AAAA",
+			filepath.Join(configDir, "name"):                "local.conf",
+			filepath.Join(configDir, "files", "local.conf"): "from-local-file",
+			filepath.Join(configDir, "furyctl.yaml"): `
+spec:
+  infrastructure:
+    nodes:
+      - hostname: ` + node + `
+        storage:
+          files:
+            - path: /etc/example.conf
+              ` + contents,
+			filepath.Join(butaneDir, "_helpers.tpl"): "",
+			filepath.Join(butaneDir, "worker.bu.tpl"): `variant: flatcar
+version: 1.1.0
+storage:
+  files:
+{{ .data.node.storage.files | toYaml | indent 4 }}
+`,
+			filepath.Join(butaneDir, "install-flatcar.bu.tpl"): "variant: flatcar\nversion: 1.1.0\n",
+			filepath.Join(workDir, "vendor", "installers", "immutable", "immutable.yaml"): `
+kubernetes:
+  1.0.0:
+    imageRegistry: registry.example.com
+    sandboxTag: "1"
+`,
+		} {
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		}
+
+		publicNode := public.SpecInfrastructureNode{Hostname: node, MacAddress: "52:54:00:10:00:01"}
+
+		infra := &Infrastructure{
+			OperationPhase: &cluster.OperationPhase{Path: filepath.Join(workDir, "infrastructure")},
+			paths: cluster.CreatorPaths{
+				ConfigPath: filepath.Join(configDir, "furyctl.yaml"),
+				DistroPath: distroDir,
+			},
+			furyctlConf: public.ImmutableKfdV1Alpha2{
+				Spec: public.Spec{
+					Infrastructure: public.SpecInfrastructure{
+						IpxeServer: &public.SpecInfrastructureIpxeServer{Url: "http://localhost:8080"},
+						Nodes:      []public.SpecInfrastructureNode{publicNode},
+						Ssh:        public.SpecInfrastructureSSH{PublicKeyPath: new(filepath.Join(configDir, "id.pub"))},
+					},
+					Kubernetes: public.SpecKubernetes{
+						NodeGroups: []public.SpecKubernetesNodeGroup{{Nodes: []public.Member{{Hostname: node}}}},
+					},
+				},
+			},
+		}
+		infra.kfdManifest.Kubernetes.Immutable.Version = "1.0.0"
+
+		if err := infra.renderButaneTemplates(); err != nil {
+			return "", configDir, err
+		}
+
+		if err := infra.generateNodeIgnition(publicNode); err != nil {
+			return "", configDir, err
+		}
+
+		ignition, err := os.ReadFile(
+			filepath.Join(infra.Path, "server", "ignition", "52-54-00-10-00-01", "node-configuration.json"),
+		)
+
+		return string(ignition), configDir, err
+	}
+
+	for desc, contents := range map[string]string{
+		"contents":          "contents: {local: files/local.conf}",
+		"contents with ./":  "contents: {local: ./files/local.conf}",
+		"append":            "append: [{local: files/local.conf}]",
+		"append with ./":    "append: [{local: ./files/local.conf}]",
+		"dynamic file name": `contents: {local: "files/{file://./name}"}`,
+	} {
+		t.Run(desc, func(t *testing.T) {
+			t.Parallel()
+
+			ignition, _, err := generate(t, contents)
+			require.NoError(t, err)
+			assert.Contains(t, ignition, "data:,from-local-file")
+		})
+	}
+
+	t.Run("missing file", func(t *testing.T) {
+		t.Parallel()
+
+		_, configDir, err := generate(t, "contents: {local: ./missing.conf}")
+		require.ErrorContains(t, err, "open "+filepath.Join(configDir, "missing.conf")+": no such file or directory")
+	})
+
+	for desc, path := range map[string]string{
+		"parent folder": "../outside.conf",
+		"absolute path": "/etc/hosts",
+	} {
+		t.Run(desc, func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := generate(t, "contents: {local: "+path+"}")
+			require.ErrorIs(t, err, ErrLocalFileOutsideConfigDir)
+			require.ErrorContains(t, err, path)
+			require.ErrorContains(t, err, node)
+		})
+	}
 }
