@@ -119,6 +119,8 @@ type SpecKubernetesAdvancedUsers struct {
 }
 
 type SpecKubernetesControlPlane struct {
+	// Address is host:port. kubeadm writes it in admin.conf as the server of the cluster.
+	Address string   `yaml:"address"`
 	Members []Member `yaml:"members"`
 }
 

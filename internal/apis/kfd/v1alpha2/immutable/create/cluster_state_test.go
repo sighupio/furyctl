@@ -8,6 +8,7 @@ package create //nolint:testpackage // exercises the unexported state of the pre
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -192,30 +193,29 @@ func TestAssessNoCluster(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		kubeconfig  string
-		apiAnswers  bool
+		probeErr    error
 		upgrade     bool
 		warnContain string
 		errContain  string
 	}{
 		{
-			name: "a first apply",
+			name:     "a first apply",
+			probeErr: fmt.Errorf("error reading the file: %w", os.ErrNotExist),
 		},
 		{
 			name:       "the cluster API answers, so the cluster exists",
-			kubeconfig: kubeconfig,
-			apiAnswers: true,
-			errContain: "but the Kubernetes API answers with /work/kubernetes/admin.conf. Make sure that this machine reaches the hosts over SSH",
+			errContain: "but the Kubernetes API of /work/kubernetes/admin.conf answers. Make sure that this machine reaches the hosts over SSH",
 		},
 		{
 			name:       "--upgrade and no cluster",
+			probeErr:   os.ErrNotExist,
 			upgrade:    true,
 			errContain: "--upgrade needs a cluster",
 		},
 		{
 			name:        "the kubeconfig of a deleted cluster",
-			kubeconfig:  kubeconfig,
-			warnContain: "The kubeconfig of an earlier apply, /work/kubernetes/admin.conf, does not reach the Kubernetes API",
+			probeErr:    errors.New("the Kubernetes API does not answer"),
+			warnContain: "/work/kubernetes/admin.conf, does not show that the cluster exists: the Kubernetes API does not answer",
 		},
 	}
 
@@ -223,7 +223,7 @@ func TestAssessNoCluster(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			warning, err := assessNoCluster(test.kubeconfig, test.apiAnswers, test.upgrade)
+			warning, err := assessNoCluster(kubeconfig, test.probeErr, test.upgrade)
 
 			if test.errContain != "" {
 				require.ErrorIs(t, err, errClusterUnreachable)
