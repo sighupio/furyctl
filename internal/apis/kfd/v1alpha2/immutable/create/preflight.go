@@ -21,6 +21,7 @@ import (
 	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/public"
 	"github.com/sighupio/furyctl/internal/apis/kfd/v1alpha2/immutable/supported"
 	"github.com/sighupio/furyctl/internal/cluster"
+	parserx "github.com/sighupio/furyctl/internal/parser"
 	"github.com/sighupio/furyctl/internal/state"
 	"github.com/sighupio/furyctl/internal/tool/ansible"
 	"github.com/sighupio/furyctl/internal/tool/kubectl"
@@ -129,9 +130,18 @@ func (p *PreFlight) Exec(renderedConfig map[string]any) (*Status, error) {
 	status.ClusterExists = kc.ClusterExists
 
 	if errors.Is(err, errNoAdminConf) {
+		warning, err := p.checkNoCluster()
+		if err != nil {
+			return status, err
+		}
+
+		if warning != "" {
+			logrus.Warn(warning)
+		}
+
 		status.Success = true
 
-		logrus.Debug("Cluster does not exist, skipping state checks")
+		logrus.Info("furyctl found no cluster. It continues as if the cluster does not exist")
 
 		logrus.Info("Preflight checks completed successfully")
 
@@ -259,12 +269,14 @@ func (p *PreFlight) FetchKubeconfig() (Kubeconfig, error) {
 }
 
 // hostsAnswer reads the state of the hosts that the admin.conf playbook left, and whether every node answered.
+// Its warnings do not say that the run continues, because checkNoCluster can stop it.
 func hostsAnswer(
 	probe clusterState, hasProbe bool, playbookErr error, playbook string, controlPlane, nodes []string,
 ) (bool, error) {
 	switch {
-	case hasProbe && playbookErr != nil:
-		// This playbook does not fail when a host does not answer, so its error is a true error.
+	case playbookErr != nil && (hasProbe || playbook != preflightx.LegacyVerifyPlaybook):
+		// This playbook does not fail when a host does not answer, so its error is a true error,
+		// also when Ansible stops before it writes the state file.
 		return false, fmt.Errorf("error checking the hosts of the cluster: %w", playbookErr)
 
 	case hasProbe:
@@ -289,10 +301,9 @@ func hostsAnswer(
 		// the same answer as before. What keeps the run away from another cluster is the gate of
 		// the creator, which stops a phase that reads a cluster when there is none.
 		logrus.Warnf(
-			"furyctl could not read these control plane hosts: %s. It continues as if the cluster "+
-				"does not exist. A first apply gives this message, because the infrastructure phase "+
-				"creates those hosts. If the cluster is there, stop furyctl and make sure that these "+
-				"hosts answer.",
+			"furyctl could not read these control plane hosts: %s. A first apply gives this message, "+
+				"because the infrastructure phase creates those hosts. If the cluster is there, stop "+
+				"furyctl and make sure that these hosts answer.",
 			strings.Join(controlPlane, ", "),
 		)
 
@@ -490,6 +501,20 @@ func (p *PreFlight) runAdminConfPlaybook(name string) error {
 	_, err := run(name)
 
 	return err
+}
+
+// checkNoCluster looks for a cluster in the kubeconfig that the kubernetes phase of an earlier apply saved.
+func (p *PreFlight) checkNoCluster() (string, error) {
+	kubeconfig := path.Join(p.paths.WorkDir, cluster.OperationPhaseKubernetes, "admin.conf")
+
+	// The address can be a dynamic value, for example "{env://API_ADDRESS}".
+	address, err := parserx.NewConfigParser(path.Dir(p.paths.ConfigPath)).
+		ParseMultipleDynamicValues(p.furyctlConf.Spec.Kubernetes.ControlPlane.Address)
+	if err != nil {
+		return "", fmt.Errorf("error parsing the control plane address: %w", err)
+	}
+
+	return assessNoCluster(kubeconfig, probeSavedKubeconfig(kubeconfig, address), p.upgradeEnabled)
 }
 
 // controlPlaneHosts gives the hosts that this check probes. Its inventory holds the
