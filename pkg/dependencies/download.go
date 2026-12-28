@@ -197,6 +197,15 @@ func moduleDirectSource(name, version string) (string, func(error) error, bool) 
 	return src, dist.OCIError, ok
 }
 
+// removeGitDir removes the .git folder of a download, which the vendor folder and the air-gapped bundle do not need.
+func removeGitDir(dst string) error {
+	if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
+		return fmt.Errorf("error removing .git subfolder: %w", err)
+	}
+
+	return nil
+}
+
 // moduleDownloadError removes the module folder, so that --skip-deps-download cannot use an older or a partial copy.
 func moduleDownloadError(name, dst string, err error) error {
 	if rmErr := os.RemoveAll(dst); rmErr != nil {
@@ -265,6 +274,8 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 
 				if err := clientFor(dd.client, src).Download(src, dst); err != nil {
 					errCh <- moduleDownloadError(name, dst, wrap(err))
+				} else if err := removeGitDir(dst); err != nil {
+					errCh <- err
 				}
 
 				return
@@ -343,10 +354,8 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				return
 			}
 
-			if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
-				errCh <- fmt.Errorf("error removing .git subfolder: %w", err)
-
-				return
+			if err := removeGitDir(dst); err != nil {
+				errCh <- err
 			}
 		}()
 	}
@@ -425,9 +434,8 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err)
 		}
 
-		err := os.RemoveAll(filepath.Join(dst, ".git"))
-		if err != nil {
-			return fmt.Errorf("error removing .git subfolder: %w", err)
+		if err := removeGitDir(dst); err != nil {
+			return err
 		}
 	}
 
