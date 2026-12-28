@@ -124,11 +124,13 @@ func (p *Plugins) Exec() error {
 		return nil
 	}
 
-	if err := p.applyPlugins(specPlugins); err != nil {
+	// Delete first: helm uninstall deletes by name, so after the apply it would also delete the objects that a new
+	// plugin took over from the removed release.
+	if err := p.prune(orphans); err != nil {
 		return err
 	}
 
-	if err := p.prune(orphans); err != nil {
+	if err := p.applyPlugins(specPlugins); err != nil {
 		return err
 	}
 
@@ -403,7 +405,7 @@ func removedItems(stored pluginsBlock, current []pluginItem) []pluginItem {
 	return removed
 }
 
-// orphansToPrune warns about the plugins removed from spec.plugins and returns the ones to delete after the
+// orphansToPrune warns about the plugins removed from spec.plugins and returns the ones to delete before the
 // apply: none on a dry run, with --keep-orphan-plugins, or when the distribution has no prune script.
 func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
 	removed, err := p.removedPlugins(rendered)
