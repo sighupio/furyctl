@@ -58,11 +58,7 @@ func immutableRef(src string) bool {
 
 	ref := match[1]
 
-	if _, err := semver.NewVersion(ref); err == nil {
-		return true
-	}
-
-	return commitSHARegexp.MatchString(ref)
+	return semver.IsFullVersion(ref) || commitSHARegexp.MatchString(ref)
 }
 
 // immutableOCIRef applies the git rule to <registry>/<repository>:<tag> and <registry>/<repository>@<digest>.
@@ -79,13 +75,8 @@ func immutableOCIRef(ref string) bool {
 	}
 
 	_, tag, ok := strings.Cut(repo, ":")
-	if !ok {
-		return false
-	}
 
-	_, err := semver.NewVersion(tag)
-
-	return err == nil
+	return ok && semver.IsFullVersion(tag)
 }
 
 type Client interface {

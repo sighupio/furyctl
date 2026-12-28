@@ -132,6 +132,21 @@ func TestImmutableRef(t *testing.T) {
 			false,
 		},
 		{
+			"branch that starts with a number",
+			"https://github.com/sighupio/installer-immutable?ref=2-rewrite&depth=1",
+			false,
+		},
+		{
+			"branch that starts with v and a number",
+			"https://github.com/sighupio/installer-immutable?ref=v2-rewrite&depth=1",
+			false,
+		},
+		{
+			"oci tag that starts with a number",
+			"oci://registry.sighup.io/sd/distribution:2-rewrite",
+			false,
+		},
+		{
 			"no ref at all",
 			"https://github.com/sighupio/installer-immutable",
 			false,

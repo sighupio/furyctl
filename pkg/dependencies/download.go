@@ -686,7 +686,7 @@ func physicalPath(p string) string {
 func createURL(prefix, name, version string) string {
 	kindPrefix := "releases/tag"
 
-	if _, err := semver.NewVersion(semver.EnsurePrefix(version)); err != nil {
+	if !semver.IsFullVersion(version) {
 		kindPrefix = "tree"
 	}
 
