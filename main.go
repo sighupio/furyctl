@@ -104,7 +104,7 @@ func exec() int {
 
 func printNewRelease(newRel <-chan string, wait time.Duration) {
 	if v := awaitNewRelease(newRel, wait); v != "" {
-		// Stderr keeps the notice out of output that other programs read, for example `get cluster-info -o json`.
+		// Stderr keeps the notice out of output that other programs read, for example `get cluster-info --format json`.
 		// The global level stays in force: completion commands set it to fatal to keep their output clean.
 		log := &logrus.Logger{
 			Out: os.Stderr,
