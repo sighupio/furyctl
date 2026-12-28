@@ -117,5 +117,5 @@ func (*UnsupportedVPNManager) SetProperties(_ []VPNManagerProperty) {}
 func (*UnsupportedVPNManager) SetProperty(_ string, _ any) {}
 
 func (u *UnsupportedVPNManager) Open(_ context.Context) (*vpnpki.Manager, []vpnpki.Server, error) {
-	return nil, nil, fmt.Errorf("%w for the %s kind, only EKSCluster has a VPN", ErrVPNNotSupported, u.Kind)
+	return nil, nil, fmt.Errorf("%w for the %s kind, only EKSCluster supports a furyctl-managed VPN", ErrVPNNotSupported, u.Kind)
 }
