@@ -105,7 +105,7 @@ func (p *Plugins) Exec() error {
 		return err
 	}
 
-	orphans, err := p.orphansToPrune()
+	orphans, err := p.orphansToPrune(specPlugins)
 	if err != nil {
 		return err
 	}
@@ -317,11 +317,11 @@ func (b pluginsBlock) items() []pluginItem {
 	return items
 }
 
-// removedPlugins returns the items of the stored spec.plugins that the current one lacks. Both sides are the raw
-// furyctl.yaml (the Secret holds the file as it was applied), so an {env://} or {file://} name or namespace is
-// compared unresolved and never looks removed. The stored configuration is the only record of what furyctl
-// installed: nothing found live in the cluster is deleted.
-func (p *Plugins) removedPlugins() ([]pluginItem, error) {
+// removedPlugins returns the items of the stored spec.plugins that the current one lacks. The Secret holds the file as
+// it was applied, so an item is still there when the raw furyctl.yaml or rendered, the spec.plugins this run applies
+// with its {env://} and {file://} values resolved, lists it. The stored configuration is the only record of what
+// furyctl installed: nothing found live in the cluster is deleted.
+func (p *Plugins) removedPlugins(rendered map[any]any) ([]pluginItem, error) {
 	stored, ok := p.storedPlugins()
 	if !ok {
 		return nil, nil
@@ -338,7 +338,32 @@ func (p *Plugins) removedPlugins() ([]pluginItem, error) {
 		return nil, fmt.Errorf("error reading spec.plugins: %w", err)
 	}
 
-	return removedItems(stored, current.Spec.Plugins), nil
+	var applied pluginsBlock
+
+	raw, err = yamlx.MarshalV2(rendered)
+	if err == nil {
+		err = yamlx.UnmarshalV2(raw, &applied)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("error reading the rendered spec.plugins: %w", err)
+	}
+
+	return withoutDynamic(removedItems(stored, append(current.Spec.Plugins.items(), applied.items()...))), nil
+}
+
+// withoutDynamic drops the items whose stored name or namespace is an {env://} or {file://} reference, with a
+// warning: the value it had when it was applied is not known.
+func withoutDynamic(items []pluginItem) []pluginItem {
+	return slices.DeleteFunc(items, func(item pluginItem) bool {
+		dynamic := strings.Contains(item.name+item.namespace, "://")
+		if dynamic {
+			logrus.Warnf("this plugin was removed from spec.plugins and is not deleted, because its name or namespace "+
+				"was a dynamic value; delete it by hand if it is not used: %s", item)
+		}
+
+		return dynamic
+	})
 }
 
 // storedPlugins reads spec.plugins of the configuration stored by the last apply; false when it cannot be read.
@@ -366,12 +391,11 @@ func (p *Plugins) storedPlugins() (pluginsBlock, bool) {
 }
 
 // removedItems lists the items of stored that current lacks, in the stored order.
-func removedItems(stored, current pluginsBlock) []pluginItem {
-	currentItems := current.items()
+func removedItems(stored pluginsBlock, current []pluginItem) []pluginItem {
 	removed := []pluginItem{}
 
 	for _, item := range stored.items() {
-		if !slices.Contains(currentItems, item) {
+		if !slices.Contains(current, item) {
 			removed = append(removed, item)
 		}
 	}
@@ -381,8 +405,8 @@ func removedItems(stored, current pluginsBlock) []pluginItem {
 
 // orphansToPrune warns about the plugins removed from spec.plugins and returns the ones to delete after the
 // apply: none on a dry run, with --keep-orphan-plugins, or when the distribution has no prune script.
-func (p *Plugins) orphansToPrune() ([]pluginItem, error) {
-	removed, err := p.removedPlugins()
+func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
+	removed, err := p.removedPlugins(rendered)
 	if err != nil || len(removed) == 0 {
 		return nil, err
 	}
