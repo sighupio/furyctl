@@ -28,7 +28,7 @@ func NewClusterCmd() *cobra.Command {
 func NewCreateCmd() *cobra.Command {
 	createCmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create a cluster, a sample configuration file, the secrets of a cluster, or a PKI",
+		Short: "Create a cluster, a sample configuration file, the secrets of a cluster, a PKI, or a VPN client",
 	}
 
 	createCmd.AddCommand(NewClusterCmd())
