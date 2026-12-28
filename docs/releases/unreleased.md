@@ -15,6 +15,13 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 - [[#837](https://github.com/sighupio/furyctl/pull/837)] The new `spec.infrastructure.upgradeFiles.source` option lets you choose how the nodes get the Flatcar update and the sysext packages during an upgrade. With `registry`, the default, the nodes pull them from the registry. With `furyctl`, furyctl downloads them and copies them to the nodes, for example when your registry mirror cannot hold them. The option needs an SD version that supports it.
 
+## Breaking Changes 💔
+
+### All kinds
+
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes the plugins that you removed from `spec.plugins` since the last successful apply. This needs a distribution with `prune.sh` ([distribution#662](https://github.com/sighupio/distribution/pull/662)); with an older one, furyctl only prints the commands to delete them. furyctl lists the plugins and asks for confirmation. A run without a terminal must use `--force migrations`, `--force all` or `--keep-orphan-plugins`. If your pipeline already uses one of these `--force` values, the plugins are deleted without a question. Use `--keep-orphan-plugins` to keep them, as before: furyctl then no longer tracks them. A plugin whose stored name or namespace is a dynamic value, such as `{env://NAME}`, is not deleted: furyctl prints a warning. On the OnPremises and Immutable kinds, a plugin that you remove in the same run as `--upgrade --skip-nodes-upgrade` can stay in the cluster without a warning: remove it in a different run.
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` with a `--phase` or `--start-from` that skips the plugins phase now stops when you add or remove the whole `spec.plugins` block. Before, furyctl saved the new configuration without applying it.
+
 ## Bug fixes 🐞
 
 ### All kinds
