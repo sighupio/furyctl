@@ -42,6 +42,7 @@ func secretPaths() []string {
 		"spec.distribution.modules.monitoring.alertmanager.deadManSwitchWebhookUrl",
 		"spec.distribution.modules.monitoring.*.remoteWrite.*.headers",
 		"spec.distribution.modules.logging.customOutputs",
+		"spec.distribution.modules.dr.velero.gcs.serviceAccountString",
 		"spec.distribution.customPatches.patches.*.patch",
 		"spec.distribution.customPatches.patchesStrategicMerge",
 		"spec.kubernetes.advanced.encryption.configuration",
