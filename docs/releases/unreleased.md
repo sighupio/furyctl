@@ -19,7 +19,7 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 ### All kinds
 
-- [[#TBD](https://github.com/sighupio/furyctl/pull/TBD)] The message about a newer furyctl release is now a warning that furyctl prints on stderr after the command ends. Before, it could appear in the middle of a command and break the live output, and it could corrupt output that other programs read, for example `get cluster-info -o json`.
+- [[#846](https://github.com/sighupio/furyctl/pull/846)] The message about a newer furyctl release is now a warning that furyctl prints on stderr after the command ends. Before, it could appear in the middle of a command and break the live output, and it could corrupt output that other programs read, for example `get cluster-info -o json`.
 
 ### Immutable
 
