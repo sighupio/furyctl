@@ -8,16 +8,88 @@
 package dependencies
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sighupio/furyctl/internal/apis/config"
+	"github.com/sighupio/furyctl/internal/git"
+	netx "github.com/sighupio/furyctl/pkg/x/net"
 )
+
+// gitClient is a client whose downloads are git clones.
+type gitClient struct {
+	netx.Client
+
+	err error
+}
+
+func (c gitClient) Download(_, dst string) error {
+	if c.err != nil {
+		return c.err
+	}
+
+	return os.MkdirAll(filepath.Join(dst, ".git"), 0o755)
+}
+
+const urlWithPassword = "git::https://user:s3cret@example.com/x?ref=main"
+
+func modulesFrom(src string) config.KFD {
+	return config.KFD{Version: "v1.35.2", Modules: config.KFDModules{
+		Auth: src, Aws: src, Dr: src, Ingress: src, Logging: src, Monitoring: src, Networking: src, Tracing: src,
+		Utilities: src, Opa: src,
+	}}
+}
+
+// Not parallel: the test reads the output of the global logger.
+func TestDownloadFromURL(t *testing.T) { //nolint:paralleltest // See above.
+	var log bytes.Buffer
+
+	out := logrus.StandardLogger().Out
+
+	logrus.SetOutput(&log)
+	t.Cleanup(func() { logrus.SetOutput(out) })
+
+	installers := config.KFDKubernetes{Immutable: config.KFDProvider{Installer: urlWithPassword}}
+	base := t.TempDir()
+	dd := NewDownloader(gitClient{}, base, "", git.ProtocolHTTPS)
+
+	require.NoError(t, dd.DownloadModules(modulesFrom(urlWithPassword), "", "Immutable"))
+	require.NoError(t, dd.DownloadInstallers(installers, "", "Immutable"))
+
+	for _, dst := range []string{"modules/logging", "installers/immutable"} {
+		assert.DirExists(t, filepath.Join(base, "vendor", dst))
+		assert.NoDirExists(t, filepath.Join(base, "vendor", dst, ".git"))
+	}
+
+	assert.Contains(t, log.String(), "example.com/x?ref=main")
+	assert.NotContains(t, log.String(), "s3cret")
+
+	dd = NewDownloader(gitClient{err: errors.New("failed")}, base, "", git.ProtocolHTTPS)
+
+	err := dd.DownloadInstallers(installers, "", "Immutable")
+	require.ErrorContains(t, err, "example.com/x?ref=main")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
+func TestCreateURL(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "")
+
+	for version, want := range map[string]string{
+		"v1.2.3":    "https://github.com/sighupio/module-auth/releases/tag/v1.2.3",
+		"2-rewrite": "https://github.com/sighupio/module-auth/tree/2-rewrite",
+		"main":      "https://github.com/sighupio/module-auth/tree/main",
+	} {
+		assert.Equal(t, want, createURL("module", "auth", version))
+	}
+}
 
 func tool(v string) config.KFDTool { return config.KFDTool{Version: v} }
 

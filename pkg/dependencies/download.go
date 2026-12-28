@@ -270,7 +270,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
 
 			if src, wrap, ok := moduleDirectSource(name, version); ok {
-				logrus.Infof("Downloading module %s from %s", name, src)
+				logrus.Infof("Downloading module %s from %s", name, netx.Redact(src))
 
 				if err := clientFor(dd.client, src).Download(src, dst); err != nil {
 					errCh <- moduleDownloadError(name, dst, wrap(err))
@@ -291,7 +291,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 
 				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, moduleURL, nil)
 				if err != nil {
-					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, moduleURL, err)
+					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err)
 
 					return
 				}
@@ -300,13 +300,13 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				if err != nil {
 					if resp != nil && resp.Body != nil {
 						if berr := resp.Body.Close(); berr != nil {
-							errCh <- fmt.Errorf("%w '%s' (url: %s): %w, %w", ErrDownloadingModule, name, moduleURL, err, berr)
+							errCh <- fmt.Errorf("%w '%s' (url: %s): %w, %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err, berr)
 
 							return
 						}
 					}
 
-					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, moduleURL, err)
+					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err)
 
 					return
 				}
@@ -324,7 +324,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 								"%w '%s (url: %s)': please check if module exists or credentials are correctly configured",
 								ErrModuleNotFound,
 								name,
-								moduleURL,
+								netx.Redact(moduleURL),
 							),
 						)
 					}
@@ -333,7 +333,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				}
 
 				if err := dd.client.Download(src, dst); err != nil {
-					errs = append(errs, fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err))
+					errs = append(errs, fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, netx.Redact(src), err))
 					if _, err := os.Stat(dst); err == nil {
 						if err := os.RemoveAll(dst); err != nil {
 							logrus.Warningf("Error while cleaning up folder after failing download: %v", err)
@@ -409,7 +409,7 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 		client := dd.client
 
 		if vsrc, ok := versionSource(version); ok {
-			logrus.Infof("Downloading installer %s from %s", name, vsrc)
+			logrus.Infof("Downloading installer %s from %s", name, netx.Redact(vsrc))
 
 			src, client = vsrc, clientFor(dd.client, vsrc)
 		}
@@ -431,7 +431,7 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 				return fmt.Errorf("%w '%s': %w", dist.ErrDownloadingFolder, name, dist.OCIError(err))
 			}
 
-			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err)
+			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, netx.Redact(src), err)
 		}
 
 		if err := removeGitDir(dst); err != nil {

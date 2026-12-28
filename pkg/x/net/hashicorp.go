@@ -75,7 +75,7 @@ func (g *GoGetterClient) DownloadWithMode(
 	for _, protocol := range protocols {
 		fullSrc := fmt.Sprintf("%s%s", protocol, src)
 
-		logrus.Debugf("Downloading '%s' in '%s'", fullSrc, dst)
+		logrus.Debugf("Downloading '%s' in '%s'", Redact(fullSrc), dst)
 		client := &getter.Client{
 			Src:  fullSrc,
 			Dst:  dst,
@@ -127,7 +127,7 @@ func (g *GoGetterClient) DownloadWithMode(
 			return err //nolint:wrapcheck // The getter error names the reference.
 		}
 
-		logrus.Debug(err)
+		logrus.Debug(Redact(err.Error()))
 	}
 
 	return ErrDownloadOptionsExhausted
@@ -151,7 +151,7 @@ func probeContentLength(src string) int64 {
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		logrus.Debugf("progress: HEAD probe for '%s' failed: %v", src, err)
+		logrus.Debugf("progress: HEAD probe for '%s' failed: %s", Redact(src), Redact(err.Error()))
 
 		return -1
 	}

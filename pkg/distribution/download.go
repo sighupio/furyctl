@@ -214,7 +214,7 @@ func (d *Downloader) DoDownload(
 
 	src := url
 	dst := filepath.Join(baseDst, "data")
-	logrus.Debugf("Downloading distribution from %s to %s", src, dst)
+	logrus.Debugf("Downloading distribution from %s to %s", netx.Redact(src), dst)
 
 	// The distribution has no dot file at its top that furyctl reads. A local checkout can have big
 	// dot folders there, for example .git, and a copy of them file by file is slow.
@@ -250,11 +250,11 @@ func (d *Downloader) DoDownload(
 			return DownloadResult{}, fmt.Errorf("%w: seems like the specified location %s"+
 				" does not exist, try another version from the official repository",
 				ErrUnsupportedVersion,
-				url,
+				netx.Redact(url),
 			)
 		}
 
-		return DownloadResult{}, fmt.Errorf("%w '%s': %v", ErrDownloadingFolder, src, err)
+		return DownloadResult{}, fmt.Errorf("%w '%s': %v", ErrDownloadingFolder, netx.Redact(src), err)
 	}
 
 	kfdPath := filepath.Join(dst, "kfd.yaml")
