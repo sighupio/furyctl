@@ -84,6 +84,7 @@ the values of the helm releases. The dry run writes nothing to the cluster and t
 apply. A change that the apply would refuse is reported as not compared, and the exit code is 1;
 --debug prints the reason, which can hold the values of the changed fields. An upgrade (a change
 of distributionVersion) is not compared.
+The diff does not validate the configuration file: run "furyctl validate config" for that.
 The kind EKSCluster, the phases infrastructure and kubernetes, and a distribution without the diff
 scripts print the CONFIG table only, with exit code 0.`,
 		PreRun: func(cmd *cobra.Command, _ []string) {

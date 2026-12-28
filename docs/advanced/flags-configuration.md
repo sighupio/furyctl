@@ -403,6 +403,9 @@ thus it cannot read flags from one: it stops when the file is already present.
 - `upgradePathLocation` (string) - Upgrade path location
 - `airgapBundle` (string) - Air-gapped bundle path
 - `forceExtract` (bool) - Force bundle re-extraction
+- `configOnly` (bool) - Print only the CONFIG table
+- `skipDepsDownload` (bool) - Skip dependencies download
+- `skipDepsValidation` (bool) - Skip dependencies validation
 
 **Validate Command:**
 - `distroLocation` (string) - Distribution location
