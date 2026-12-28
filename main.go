@@ -16,17 +16,21 @@ package main
 
 import (
 	"os"
-	"sync"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
 	"github.com/sighupio/furyctl/cmd"
 	"github.com/sighupio/furyctl/internal/app"
 	"github.com/sighupio/furyctl/internal/flags"
+	"github.com/sighupio/furyctl/internal/semver"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	statusx "github.com/sighupio/furyctl/internal/x/status"
 )
+
+// newReleaseWait limits how long furyctl waits for the release check after the command ends.
+const newReleaseWait = time.Second
 
 var (
 	version   = "unknown"
@@ -41,8 +45,6 @@ func main() {
 }
 
 func exec() int {
-	wg := &sync.WaitGroup{}
-
 	log := &logrus.Logger{
 		Out: os.Stdout,
 		Formatter: &logrus.TextFormatter{
@@ -62,12 +64,22 @@ func exec() int {
 
 	root := cmd.NewRootCmd()
 
-	// The release message would go into the output of the command of exec, or into the eval of env.
+	// No check for exec and env: exec replaces furyctl, and env does not show the notice, so it must not wait for it.
 	if c, _, err := root.Find(os.Args[1:]); err != nil || (c.Name() != flags.CommandExec && c.Name() != flags.CommandEnv) {
-		wg.Go(func() { checkNewRelease(version) })
-	}
+		newRel := make(chan string, 1)
 
-	defer wg.Wait()
+		go func() {
+			defer close(newRel)
+
+			if v, err := app.CheckNewRelease(version); err == nil {
+				newRel <- v
+			}
+		}()
+
+		// The notice comes after the command, because a line printed in between breaks the in-place
+		// redraws of the live log region and the node status table.
+		defer printNewRelease(newRel, newReleaseWait)
+	}
 
 	execx.HandleSignals()
 
@@ -90,17 +102,35 @@ func exec() int {
 	return 0
 }
 
-func checkNewRelease(v string) {
-	newRel, err := app.CheckNewRelease(v)
-	if err != nil {
-		logrus.Trace(err)
+func printNewRelease(newRel <-chan string, wait time.Duration) {
+	if v := awaitNewRelease(newRel, wait); v != "" {
+		// Stderr keeps the notice out of output that other programs read, for example `get cluster-info -o json`.
+		// The global level stays in force: completion commands set it to fatal to keep their output clean.
+		log := &logrus.Logger{
+			Out: os.Stderr,
+			Formatter: &logrus.TextFormatter{
+				DisableTimestamp: true,
+				ForceColors:      !execx.NoTTY,
+				DisableColors:    execx.NoTTY,
+			},
+			Level: logrus.GetLevel(),
+		}
 
-		return
+		log.Warnf(
+			"furyctl %s is available, this is %s. Consider updating: new SD versions need a new release of furyctl.",
+			semver.EnsurePrefix(v),
+			semver.EnsurePrefix(version),
+		)
 	}
+}
 
-	if newRel != "" {
-		logrus.Infof("There is a newer release available: %s", newRel)
+// awaitNewRelease returns an empty string if the check does not end within wait.
+func awaitNewRelease(newRel <-chan string, wait time.Duration) string {
+	select {
+	case v := <-newRel:
+		return v
 
-		return
+	case <-time.After(wait):
+		return ""
 	}
 }
