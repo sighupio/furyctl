@@ -192,15 +192,16 @@ func MaskSensitive(path []string, value any) any {
 }
 
 // maskUserinfo hides the user and password of a text that is a URL, such as
-// https://user:password@host/path. A text that [url.Parse] rejects is hidden from :// to
-// its last @, if it has both. Any other text stays as it is.
+// https://user:password@host/path. A text that [url.Parse] rejects or finds no host in, such
+// as an APT source line, is hidden from :// to its last @, if it has both. Any other text
+// stays as it is.
 func maskUserinfo(text string) string {
 	parsed, err := url.Parse(text)
-	if err != nil {
+	if err != nil || parsed.Host == "" {
 		return userinfoFallback.ReplaceAllString(text, "${1}"+HiddenValue+"@")
 	}
 
-	if parsed.User == nil || parsed.Host == "" {
+	if parsed.User == nil {
 		return text
 	}
 
