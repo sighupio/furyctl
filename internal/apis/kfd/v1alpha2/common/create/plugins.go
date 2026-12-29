@@ -120,10 +120,16 @@ func (p *Plugins) Exec() error {
 		return err
 	}
 
-	if !hasPlugins {
-		logrus.Info("Skipping plugins phase as spec.plugins is not defined")
+	// Delete first: helm uninstall deletes by name, so after the apply it would also delete the objects that a new
+	// plugin took over from the removed release.
+	if err := p.prune(); err != nil {
+		return err
+	}
 
-		return p.prune()
+	if !hasPlugins {
+		logrus.Info("No plugins to apply as spec.plugins is not defined")
+
+		return nil
 	}
 
 	p.applied = pluginsApplied(specPlugins)
@@ -132,12 +138,6 @@ func (p *Plugins) Exec() error {
 		logrus.Info("Plugins applied successfully (dry-run mode)")
 
 		return nil
-	}
-
-	// Delete first: helm uninstall deletes by name, so after the apply it would also delete the objects that a new
-	// plugin took over from the removed release.
-	if err := p.prune(); err != nil {
-		return err
 	}
 
 	if err := p.applyPlugins(specPlugins); err != nil {
@@ -499,7 +499,8 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		// The script lists the volumes that the delete takes with the plugin, one for each line.
 		volumes, err := p.shellRunner.Stdout(p.pruneCommand(item, "--check")...)
 		if err != nil {
-			return fmt.Errorf("error checking plugin %s: %w", item, err)
+			return fmt.Errorf(
+				"error checking plugin %s, use --keep-orphan-plugins to keep the removed plugins: %w", item, err)
 		}
 
 		deleted = append(deleted, list[i])
