@@ -99,6 +99,12 @@ func (k *Kubernetes) Exec(startFrom string, upgradeState *upgrade.State) error {
 		return nil
 	}
 
+	if k.upgradeNode != "" || k.upgrade.Enabled {
+		if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure); err != nil {
+			return err
+		}
+	}
+
 	if k.upgradeNode != "" {
 		// Exec already called prepare(), so this goes to the runner and not to
 		// UpgradeWorkerNodes.
@@ -140,6 +146,10 @@ func (k *Kubernetes) UpgradeWorkerNodes(
 		logrus.Infof("Would upgrade %d worker nodes (dry-run mode)", len(nodes))
 
 		return nil
+	}
+
+	if err := downloadUpgradeAssets(k.Path, k.kfdManifest, k.furyctlConf.Spec.Infrastructure); err != nil {
+		return err
 	}
 
 	return k.runWorkerUpgradePlaybooks(nodes, onResult)
@@ -220,6 +230,13 @@ func (k *Kubernetes) prepare() error {
 	if err != nil {
 		return fmt.Errorf("error building version vars: %w", err)
 	}
+
+	addUpgradeAssetsVars(
+		versionVars,
+		k.Path,
+		k.kfdManifest.Kubernetes.Immutable.Installer,
+		k.furyctlConf.Spec.Infrastructure.UpgradeFiles,
+	)
 
 	mCfg.Data["versions"] = versionVars
 

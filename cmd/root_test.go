@@ -15,6 +15,8 @@ import (
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	dist "github.com/sighupio/furyctl/pkg/distribution"
 )
 
 func TestConfigFlagDetection_CommandLineParsing(t *testing.T) {
@@ -553,4 +555,32 @@ flags:
 			}
 		})
 	}
+}
+
+// The root command reads sources, so it must also find the key in the furyctl.yaml of --workdir.
+func TestPersistentPreRun_SourcesFromWorkdir(t *testing.T) {
+	// Note: Not using t.Parallel() because we modify global state
+
+	sources := dist.Sources
+
+	viper.Reset()
+	t.Cleanup(func() {
+		dist.Sources = sources
+
+		viper.Reset()
+	})
+
+	workdir := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(workdir, "furyctl.yaml"), []byte("flags:\n  global:\n    sources: git\n"), 0o600,
+	))
+
+	// The command changes the working directory. t.Chdir restores it.
+	t.Chdir(t.TempDir())
+
+	root := NewRootCmd()
+	root.SetArgs([]string{"version", "--workdir", workdir, "--outdir", t.TempDir()})
+	require.NoError(t, root.Execute())
+
+	assert.Equal(t, dist.SourcesGit, dist.Sources)
 }

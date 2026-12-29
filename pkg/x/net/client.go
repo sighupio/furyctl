@@ -13,11 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sighupio/furyctl/internal/git"
 	"github.com/sighupio/furyctl/internal/semver"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 )
@@ -44,6 +46,10 @@ var (
 // cached branch therefore stays stale for ever: a push to that branch is invisible
 // to every later run. Only an immutable ref is safe to serve from the cache.
 func immutableRef(src string) bool {
+	if rest, ok := strings.CutPrefix(src, "oci://"); ok {
+		return immutableOCIRef(rest)
+	}
+
 	match := refRegexp.FindStringSubmatch(src)
 	if match == nil || match[1] == "" {
 		// No ref means the default branch, which moves.
@@ -52,11 +58,25 @@ func immutableRef(src string) bool {
 
 	ref := match[1]
 
-	if _, err := semver.NewVersion(ref); err == nil {
+	return semver.IsFullVersion(ref) || commitSHARegexp.MatchString(ref)
+}
+
+// immutableOCIRef applies the git rule to <registry>/<repository>:<tag> and <registry>/<repository>@<digest>.
+// A digest is immutable. A semver tag is immutable only on the SD registry, where Harbor tag immutability
+// guarantees it: a mirror can push a tag again.
+func immutableOCIRef(ref string) bool {
+	if strings.Contains(ref, "@") {
 		return true
 	}
 
-	return commitSHARegexp.MatchString(ref)
+	repo, ok := strings.CutPrefix(ref, gogetterx.OCIRegistry+"/")
+	if !ok {
+		return false
+	}
+
+	_, tag, ok := strings.Cut(repo, ":")
+
+	return ok && semver.IsFullVersion(tag)
 }
 
 type Client interface {
@@ -81,6 +101,15 @@ func WithLocalCache(c Client, dir string) Client {
 type LocalCacheClientDecorator struct {
 	client Client
 	dir    string
+}
+
+// WithoutTopDotFiles keeps the cache and gives the option to the client, when the client has it.
+func (d *LocalCacheClientDecorator) WithoutTopDotFiles() Client {
+	if c, ok := d.client.(TopDotSkipper); ok {
+		return &LocalCacheClientDecorator{client: c.WithoutTopDotFiles(), dir: d.dir}
+	}
+
+	return d
 }
 
 func (d *LocalCacheClientDecorator) Clear() error {

@@ -21,16 +21,64 @@ import (
 	"github.com/sighupio/furyctl/internal/apis/config"
 	idist "github.com/sighupio/furyctl/internal/distribution"
 	"github.com/sighupio/furyctl/internal/git"
+	"github.com/sighupio/furyctl/internal/semver"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
+	gogetterx "github.com/sighupio/furyctl/internal/x/go-getter"
 	iox "github.com/sighupio/furyctl/internal/x/io"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	netx "github.com/sighupio/furyctl/pkg/x/net"
 	yamlx "github.com/sighupio/furyctl/pkg/x/yaml"
 )
 
-const DefaultBaseURL = "git::%s/fury-distribution?ref=%s&depth=1"
+const (
+	DefaultBaseURL = "git::%s/fury-distribution?ref=%s&depth=1"
+
+	// SourcesAuto is the default value of --sources: ResolveSources picks oci or git from the SD version.
+	SourcesAuto = "auto"
+	// SourcesGit is the value of --sources that reads the SD artifacts from git.
+	SourcesGit = "git"
+	// SourcesOCI is the value of --sources that reads the SD artifacts from gogetterx.OCIRegistry.
+	SourcesOCI = "oci"
+)
+
+// ResolveSources gives the source for sources auto: oci when the SD version has idist.FeatureOCIArtifacts, else git.
+// --distro-location does not change it: the versions of its kfd.yaml select the source of each module.
+func ResolveSources(sources, distributionVersion string) string {
+	if sources != SourcesAuto {
+		return sources
+	}
+
+	if semver.IsFullVersion(distributionVersion) &&
+		idist.HasFeature(config.KFD{Version: distributionVersion}, idist.FeatureOCIArtifacts) {
+		return SourcesOCI
+	}
+
+	return SourcesGit
+}
+
+// OCIRef gives oci://registry.sighup.io/sd/<repo>:<version> when sources is oci and version is semver.
+// Any other version, for example a branch, keeps git.
+func OCIRef(sources, repo, version string) (string, bool) {
+	if sources != SourcesOCI || !semver.IsFullVersion(version) {
+		return "", false
+	}
+
+	return fmt.Sprintf("oci://%s/sd/%s:%s", gogetterx.OCIRegistry, repo, version), true
+}
+
+// OCIError adds the source rule and the solution to the error of an OCI download.
+func OCIError(err error) error {
+	return fmt.Errorf("%w. With sources oci, or auto (the default) from SD v1.35.2, furyctl reads the SD artifacts "+
+		"from %s/sd and does not use git. "+
+		"To use git, set sources to git with --sources, flags.global.sources in furyctl.yaml or FURYCTL_SOURCES",
+		err, gogetterx.OCIRegistry)
+}
 
 var (
+	// Sources is the value of --sources. The root command sets it one time at start, as execx.LogDir, and
+	// DoDownload changes auto to the resolved source before anything reads it.
+	Sources = SourcesAuto //nolint:gochecknoglobals // See above.
+
 	ErrCannotDownloadDistribution = errors.New("cannot download distribution")
 	ErrChangingFilePermissions    = errors.New("error changing file permissions")
 	ErrCreatingTempDir            = errors.New("error creating temp dir")
@@ -104,6 +152,11 @@ func (d *Downloader) Download(
 
 	result, err := d.DoDownload(distroLocation, minimalConf)
 	if err != nil {
+		// A failed OCI download writes nothing to the cache, so the cache stays.
+		if errors.Is(err, gogetterx.ErrOCI) {
+			return result, err
+		}
+
 		if errClear := d.client.Clear(); errClear != nil {
 			logrus.Error(errClear)
 
@@ -122,6 +175,12 @@ func (d *Downloader) DoDownload(
 ) (DownloadResult, error) {
 	url := distroLocation
 
+	if resolved := ResolveSources(Sources, minimalConf.Spec.DistributionVersion); resolved != Sources {
+		logrus.Debugf("Sources %s resolved to %s for SD %s", Sources, resolved, minimalConf.Spec.DistributionVersion)
+
+		Sources = resolved
+	}
+
 	protocol, err := git.RepoPrefixByProtocol(d.gitProtocol)
 	if err != nil {
 		return DownloadResult{}, fmt.Errorf("%w: %w", ErrCannotDownloadDistribution, err)
@@ -129,6 +188,12 @@ func (d *Downloader) DoDownload(
 
 	if distroLocation == "" {
 		url = fmt.Sprintf(DefaultBaseURL, protocol, minimalConf.Spec.DistributionVersion)
+
+		if ref, ok := OCIRef(Sources, "distribution", minimalConf.Spec.DistributionVersion); ok {
+			logrus.Infof("Downloading distribution %s from %s", minimalConf.Spec.DistributionVersion, ref)
+
+			url = ref
+		}
 	}
 
 	if strings.HasPrefix(url, ".") {
@@ -149,7 +214,7 @@ func (d *Downloader) DoDownload(
 
 	src := url
 	dst := filepath.Join(baseDst, "data")
-	logrus.Debugf("Downloading distribution from %s to %s", src, dst)
+	logrus.Debugf("Downloading distribution from %s to %s", netx.Redact(src), dst)
 
 	// The distribution has no dot file at its top that furyctl reads. A local checkout can have big
 	// dot folders there, for example .git, and a copy of them file by file is slow.
@@ -159,6 +224,10 @@ func (d *Downloader) DoDownload(
 	}
 
 	if err := client.Download(src, dst); err != nil {
+		if distroLocation == "" && strings.HasPrefix(src, "oci://") {
+			return DownloadResult{}, OCIError(err)
+		}
+
 		if errors.Is(err, netx.ErrDownloadOptionsExhausted) {
 			if distroLocation == "" {
 				msg := "try another version from the official repository"
@@ -181,11 +250,11 @@ func (d *Downloader) DoDownload(
 			return DownloadResult{}, fmt.Errorf("%w: seems like the specified location %s"+
 				" does not exist, try another version from the official repository",
 				ErrUnsupportedVersion,
-				url,
+				netx.Redact(url),
 			)
 		}
 
-		return DownloadResult{}, fmt.Errorf("%w '%s': %v", ErrDownloadingFolder, src, err)
+		return DownloadResult{}, fmt.Errorf("%w '%s': %v", ErrDownloadingFolder, netx.Redact(src), err)
 	}
 
 	kfdPath := filepath.Join(dst, "kfd.yaml")
@@ -250,11 +319,11 @@ func (d *Downloader) applyCustomCompatibilityPatches(kfdManifest config.KFD, dst
 	osx.RegisterTempDir(tmpDir)
 
 	if err := d.client.ClearItem(d.customDistroPatchesPath); err != nil {
-		return fmt.Errorf("%w '%s': %w", ErrCannotDownloadDistribution, d.customDistroPatchesPath, err)
+		return fmt.Errorf("%w '%s': %w", ErrCannotDownloadDistribution, netx.Redact(d.customDistroPatchesPath), err)
 	}
 
 	if err := d.client.Download(d.customDistroPatchesPath, tmpDir); err != nil {
-		return fmt.Errorf("%w '%s': %w", ErrDownloadingFolder, d.customDistroPatchesPath, err)
+		return fmt.Errorf("%w '%s': %w", ErrDownloadingFolder, netx.Redact(d.customDistroPatchesPath), err)
 	}
 
 	patchesPath := path.Join(tmpDir, strings.ToLower(kfdManifest.Version))
@@ -264,7 +333,7 @@ func (d *Downloader) applyCustomCompatibilityPatches(kfdManifest config.KFD, dst
 		if os.IsNotExist(err) {
 			logrus.Warnf("Cannot find a custom distribution patches directory for version %s in %s, skipping...",
 				kfdManifest.Version,
-				d.customDistroPatchesPath,
+				netx.Redact(d.customDistroPatchesPath),
 			)
 
 			return nil
