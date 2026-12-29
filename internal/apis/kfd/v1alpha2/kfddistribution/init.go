@@ -37,4 +37,14 @@ func init() {
 			&cluster.UnsupportedRenewer{Kind: distribution.KFDDistributionKind},
 		),
 	)
+
+	cluster.RegisterVPNManagerFactory(
+		distribution.APIVersionV1Alpha2,
+		distribution.KFDDistributionKind,
+		cluster.NewVPNManagerFactory[*cluster.UnsupportedVPNManager, public.KfddistributionKfdV1Alpha2](
+			func() *cluster.UnsupportedVPNManager {
+				return &cluster.UnsupportedVPNManager{Kind: distribution.KFDDistributionKind}
+			},
+		),
+	)
 }

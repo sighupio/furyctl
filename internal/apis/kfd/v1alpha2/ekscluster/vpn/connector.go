@@ -6,11 +6,13 @@ package vpn
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"time"
 
 	"github.com/shirou/gopsutil/v3/process"
 	"github.com/sirupsen/logrus"
@@ -19,8 +21,8 @@ import (
 	"github.com/sighupio/furyctl/internal/tool/awscli"
 	"github.com/sighupio/furyctl/internal/tool/furyagent"
 	"github.com/sighupio/furyctl/internal/tool/openvpn"
+	"github.com/sighupio/furyctl/internal/vpnpki"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
-	iox "github.com/sighupio/furyctl/internal/x/io"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	statusx "github.com/sighupio/furyctl/internal/x/status"
 )
@@ -28,6 +30,7 @@ import (
 var (
 	ErrAutoConnectWithoutVpn = errors.New("autoconnect is not supported without a VPN configuration")
 	ErrReadStdin             = errors.New("error reading from stdin")
+	ErrNativeSourceNotSet    = errors.New("native VPN management requires the infrastructure state")
 )
 
 type Connector struct {
@@ -40,6 +43,11 @@ type Connector struct {
 	faRunner    *furyagent.Runner
 	awsRunner   *awscli.Runner
 	workDir     string
+
+	// Native is true when the distribution pins no furyagent, and furyctl manages the PKI itself.
+	native       bool
+	nativeSource NativeSource
+	now          func() time.Time
 }
 
 func NewConnector(
@@ -58,7 +66,7 @@ func NewConnector(
 		return nil, fmt.Errorf("error getting current working directory: %w", err)
 	}
 
-	return &Connector{
+	c := &Connector{
 		clusterName: clusterName,
 		certDir:     certDir,
 		autoconnect: autoconnect,
@@ -68,10 +76,6 @@ func NewConnector(
 			WorkDir: wd,
 			Openvpn: "openvpn",
 		}),
-		faRunner: furyagent.NewRunner(executor, furyagent.Paths{
-			Furyagent: path.Join(binPath, "furyagent", faVersion, "furyagent"),
-			WorkDir:   certDir,
-		}),
 		awsRunner: awscli.NewRunner(
 			execx.NewStdExecutor(),
 			awscli.Paths{
@@ -80,7 +84,34 @@ func NewConnector(
 			},
 		),
 		workDir: wd,
-	}, nil
+		native:  faVersion == "",
+		now:     time.Now,
+	}
+
+	// The furyagent runner only for the distributions that pin it (FeatureNativeVPN off).
+	if !c.native {
+		c.faRunner = furyagent.NewRunner(executor, furyagent.Paths{
+			Furyagent: path.Join(binPath, "furyagent", faVersion, "furyagent"),
+			WorkDir:   certDir,
+		})
+	}
+
+	return c, nil
+}
+
+// IsNative reports whether furyctl manages the VPN PKI itself, without furyagent.
+func (v *Connector) IsNative() bool {
+	return v.native
+}
+
+// SetNativeSource sets where the native flow gets the PKI manager and the VPN servers.
+func (v *Connector) SetNativeSource(source NativeSource) {
+	v.nativeSource = source
+}
+
+// AWSRunner is the AWS CLI runner of the connector, for the native source.
+func (v *Connector) AWSRunner() *awscli.Runner {
+	return v.awsRunner
 }
 
 func (v *Connector) Connect() error {
@@ -122,6 +153,10 @@ func (v *Connector) ValidateConfig() error {
 }
 
 func (v *Connector) GenerateCertificates() error {
+	if v.native {
+		return v.generateNative(context.Background())
+	}
+
 	opvnCertPath := filepath.Join(v.certDir, v.clusterName+".ovpn")
 
 	if _, err := os.Stat(opvnCertPath); os.IsNotExist(err) {
@@ -187,7 +222,7 @@ func (v *Connector) copyOpenvpnToWorkDir(clientName string) error {
 		return fmt.Errorf("error reading ovpn file: %w", err)
 	}
 
-	err = os.WriteFile(path.Join(currentDir, ovpnFileName), ovpnFile, iox.FullRWPermAccess)
+	err = vpnpki.WriteProfile(path.Join(currentDir, ovpnFileName), ovpnFile)
 	if err != nil {
 		return fmt.Errorf("error writing ovpn file: %w", err)
 	}
@@ -292,16 +327,78 @@ func (v *Connector) prompt() error {
 }
 
 func (v *Connector) writeOVPNFileToDisk(certName string, cert []byte) error {
-	err := os.WriteFile(
-		filepath.Join(
-			v.certDir,
-			certName+".ovpn"),
-		cert,
-		iox.FullRWPermAccess,
-	)
+	err := vpnpki.WriteProfile(filepath.Join(v.certDir, certName+".ovpn"), cert)
 	if err != nil {
 		return fmt.Errorf("error writing openvpn file to disk: %w", err)
 	}
 
 	return nil
+}
+
+// generateNative makes sure the server PKI is in the bucket, warns when the server certificate is about
+// to expire, and writes the cluster's client profile if it is missing, as the furyagent flow does.
+func (v *Connector) generateNative(ctx context.Context) error {
+	if v.nativeSource == nil {
+		return ErrNativeSourceNotSet
+	}
+
+	manager, servers, err := v.nativeSource(ctx)
+	if err != nil {
+		return fmt.Errorf("error while reading the VPN configuration: %w", err)
+	}
+
+	created, err := manager.EnsureServerPKI(ctx)
+	if err != nil {
+		return fmt.Errorf("error while preparing the VPN PKI: %w", err)
+	}
+
+	if created {
+		logrus.Info("VPN server certificates created, the VPN instances will pick them up within 5 minutes")
+	}
+
+	v.warnServerExpiry(ctx, manager)
+
+	ovpnPath := filepath.Join(v.certDir, v.clusterName+".ovpn")
+
+	if _, err := os.Stat(ovpnPath); !os.IsNotExist(err) {
+		return nil
+	}
+
+	logrus.Info("Generating VPN client certificate...")
+
+	bundle, err := manager.ClientMaterial(ctx, v.clusterName)
+	if err != nil {
+		return fmt.Errorf("error while creating the VPN client certificate: %w", err)
+	}
+
+	profile, err := vpnpki.RenderProfile(servers, bundle)
+	if err != nil {
+		return fmt.Errorf("error while creating the VPN profile: %w", err)
+	}
+
+	if err := v.writeOVPNFileToDisk(v.clusterName, profile); err != nil {
+		return err
+	}
+
+	if err := v.copyOpenvpnToWorkDir(v.clusterName); err != nil {
+		return fmt.Errorf("error copying openvpn file to workdir: %w", err)
+	}
+
+	return nil
+}
+
+func (v *Connector) warnServerExpiry(ctx context.Context, manager *vpnpki.Manager) {
+	notAfter, err := manager.ServerNotAfter(ctx)
+	if err != nil {
+		logrus.Debugf("cannot read the VPN server certificate expiry: %v", err)
+
+		return
+	}
+
+	if notAfter.Sub(v.now()) < ServerCertWarning {
+		logrus.Warnf(
+			"The VPN server certificate expires on %s, renew it with 'furyctl renew vpn-server-certificate'",
+			notAfter.Format(time.DateOnly),
+		)
+	}
 }

@@ -5,11 +5,13 @@
 package terraform
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"strings"
 
 	"github.com/google/uuid"
 	tfjson "github.com/hashicorp/terraform-json"
@@ -164,6 +166,36 @@ func (r *Runner) State(params ...string) (string, error) {
 	}
 
 	return cmd.Log.Out.String(), nil
+}
+
+// StatePull returns the raw state, as `state pull` prints it. The state can hold secrets, so the
+// command runs as sensitive and its output reaches neither the log nor the terminal. Only the error
+// output, which has no state in it, goes into the returned error.
+func (r *Runner) StatePull() (string, error) {
+	cmd := execx.NewCmd(r.paths.Terraform, execx.CmdOptions{
+		Args:      []string{"state", "pull"},
+		Executor:  r.executor,
+		WorkDir:   r.paths.WorkDir,
+		Sensitive: true,
+	})
+
+	id := uuid.NewString()
+	r.cmds[id] = cmd
+
+	defer r.deleteCmd(id)
+
+	out, outOK := cmd.Stdout.(*bytes.Buffer)
+	errOut, errOK := cmd.Stderr.(*bytes.Buffer)
+
+	if !outOK || !errOK {
+		return "", execx.ErrCastingToBuffer
+	}
+
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("cannot access terraform state: %w: %s", err, strings.TrimSpace(errOut.String()))
+	}
+
+	return out.String(), nil
 }
 
 // HasState reports whether the state holds the resource at address. The check is a probe: when it

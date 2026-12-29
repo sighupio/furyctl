@@ -25,7 +25,9 @@ import (
 	"github.com/sighupio/furyctl/internal/cluster"
 	"github.com/sighupio/furyctl/internal/distribution"
 	"github.com/sighupio/furyctl/internal/state"
+	"github.com/sighupio/furyctl/internal/tool/terraform"
 	"github.com/sighupio/furyctl/internal/upgrade"
+	execx "github.com/sighupio/furyctl/internal/x/exec"
 	statusx "github.com/sighupio/furyctl/internal/x/status"
 	"github.com/sighupio/furyctl/pkg/reducers"
 	eksrules "github.com/sighupio/furyctl/pkg/rulesextractor"
@@ -182,6 +184,10 @@ func (v *ClusterCreator) Create(startFrom string, timeout, _ int) error {
 
 	if err := vpnConnector.ValidateConfig(); err != nil {
 		return fmt.Errorf("error while validating VPN configuration: %w", err)
+	}
+
+	if vpnConnector.IsNative() {
+		vpnConnector.SetNativeSource(nativeVPNSource(infra.Self(), v.furyctlConf, vpnConnector))
 	}
 
 	errCh := make(chan error)
@@ -936,4 +942,34 @@ func (*ClusterCreator) logVPNKill(vpnConnector *vpn.Connector) error {
 	}
 
 	return nil
+}
+
+// nativeVPNSource reads the VPN bucket and servers from the infrastructure phase, after it has run.
+func nativeVPNSource(
+	infra *cluster.OperationPhase,
+	furyctlConf private.EksclusterKfdV1Alpha2,
+	vpnConnector *vpn.Connector,
+) vpn.NativeSource {
+	tfRunner := terraform.NewRunner(
+		execx.NewStdExecutor(),
+		terraform.Paths{
+			Logs:      infra.TerraformLogsPath,
+			Outputs:   infra.TerraformOutputsPath,
+			WorkDir:   path.Join(infra.Path, "terraform"),
+			Plan:      infra.TerraformPlanPath,
+			Terraform: infra.TerraformPath,
+		},
+	)
+
+	var vpnConfig *private.SpecInfrastructureVpn
+	if furyctlConf.Spec.Infrastructure != nil {
+		vpnConfig = furyctlConf.Spec.Infrastructure.Vpn
+	}
+
+	return vpn.StateSource(
+		tfRunner,
+		string(furyctlConf.Spec.Region),
+		vpnConfig,
+		vpnConnector.AWSRunner(),
+	)
 }

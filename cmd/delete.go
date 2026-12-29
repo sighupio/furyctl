@@ -13,10 +13,11 @@ import (
 func NewDeleteCmd() *cobra.Command {
 	deleteCmd := &cobra.Command{
 		Use:   "delete",
-		Short: "Delete a cluster and its related infrastructure",
+		Short: "Delete a cluster and its related infrastructure, or a VPN client",
 	}
 
 	deleteCmd.AddCommand(del.NewClusterCmd())
+	deleteCmd.AddCommand(del.NewVPNClientCmd())
 
 	return deleteCmd
 }

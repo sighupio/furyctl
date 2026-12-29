@@ -30,6 +30,14 @@ func init() {
 		cluster.NewKubeconfigFactory[*KubeconfigGetter, private.EksclusterKfdV1Alpha2](&KubeconfigGetter{}),
 	)
 
+	cluster.RegisterVPNManagerFactory(
+		distribution.APIVersionV1Alpha2,
+		distribution.EKSClusterKind,
+		cluster.NewVPNManagerFactory[*VPNManager, private.EksclusterKfdV1Alpha2](func() *VPNManager {
+			return &VPNManager{}
+		}),
+	)
+
 	cluster.RegisterRenewerFactory(
 		distribution.APIVersionV1Alpha2,
 		distribution.EKSClusterKind,

@@ -13,11 +13,12 @@ import (
 func NewRenewCmd() *cobra.Command {
 	renewCmd := &cobra.Command{
 		Use:   "renew",
-		Short: "Renew a resource (e.g. certificates) of a cluster",
+		Short: "Renew a resource (e.g. certificates) of a cluster, or the VPN server certificate",
 	}
 
 	renewCmd.AddCommand(renew.NewCertificatesCmd())
 	renewCmd.AddCommand(renew.NewKubeconfigsCmd())
+	renewCmd.AddCommand(renew.NewVPNServerCertificateCmd())
 
 	return renewCmd
 }

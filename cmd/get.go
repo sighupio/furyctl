@@ -13,13 +13,14 @@ import (
 func NewGetCmd() *cobra.Command {
 	getCmd := &cobra.Command{
 		Use:   "get",
-		Short: "Get the kubeconfig, available upgrade paths for a cluster or compatible versions to use between SD, providers, furyctl",
+		Short: "Get the kubeconfig, available upgrade paths for a cluster, the VPN clients, or compatible versions to use between SD, providers, furyctl",
 	}
 
 	getCmd.AddCommand(get.NewClusterInfoCmd())
 	getCmd.AddCommand(get.NewKubeconfigCmd())
 	getCmd.AddCommand(get.NewUpgradePathsCmd())
 	getCmd.AddCommand(get.NewSupportedVersionsCmd())
+	getCmd.AddCommand(get.NewVPNClientsCmd())
 
 	return getCmd
 }

@@ -10,6 +10,10 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
   The new `--sources` flag (also `flags.global.sources` in `furyctl.yaml` and `FURYCTL_SOURCES`) is for the transition. Its default, `auto`, is the selection by SD version. `git` forces git and the download URLs, as in earlier releases, and `oci` forces the registry. If the machine that runs furyctl cannot reach `registry.sighup.io`, set `--sources=git`. A future release removes or changes the flag, when each supported minor version of SD has its releases in the registry.
 
+### EKSCluster
+
+- [[#840](https://github.com/sighupio/furyctl/pull/840)] With a distribution that no longer ships furyagent, furyctl manages the VPN PKI in the VPN bucket and writes the client profiles itself. The new commands `create vpn-client`, `delete vpn-client`, `get vpn-clients` and `renew vpn-server-certificate` replace `furyagent configure openvpn-client`, and `apply` warns when the VPN server certificate expires within 30 days. With older distributions furyctl keeps using furyagent.
+
 ### Immutable
 
 - [[#837](https://github.com/sighupio/furyctl/pull/837)] The new `spec.infrastructure.upgradeFiles.source` option lets you choose how the nodes get the Flatcar update and the sysext packages during an upgrade. With `registry`, the default, the nodes pull them from the registry. With `furyctl`, furyctl downloads them and copies them to the nodes, for example when your registry mirror cannot hold them. The option needs an SD version that supports it.

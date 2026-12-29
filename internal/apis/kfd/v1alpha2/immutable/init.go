@@ -35,4 +35,14 @@ func init() {
 		distribution.ImmutableKind,
 		cluster.NewRenewerFactory[*Renewer, public.ImmutableKfdV1Alpha2](&Renewer{}),
 	)
+
+	cluster.RegisterVPNManagerFactory(
+		distribution.APIVersionV1Alpha2,
+		distribution.ImmutableKind,
+		cluster.NewVPNManagerFactory[*cluster.UnsupportedVPNManager, public.ImmutableKfdV1Alpha2](
+			func() *cluster.UnsupportedVPNManager {
+				return &cluster.UnsupportedVPNManager{Kind: distribution.ImmutableKind}
+			},
+		),
+	)
 }

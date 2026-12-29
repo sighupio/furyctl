@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/sighupio/furyctl/internal/apis/config"
 	"github.com/sighupio/furyctl/internal/cluster"
 	templatex "github.com/sighupio/furyctl/pkg/template"
 )
@@ -231,4 +232,20 @@ func TestPhasesToRunAndDelete(t *testing.T) {
 	}, cluster.PhasesToDelete(all, cluster.OperationPhaseAll))
 	assert.Equal(t, []string{cluster.OperationPhaseKubernetes}, cluster.PhasesToDelete(all, cluster.OperationPhaseKubernetes))
 	assert.Equal(t, cluster.OperationPhaseInfrastructure, all[0], "PhasesToDelete does not change the supported phases")
+}
+
+func TestNewOperationPhaseFuryagentPath(t *testing.T) {
+	t.Parallel()
+
+	pinned := config.KFDTools{Eks: config.KFDToolsEks{Furyagent: config.KFDTool{Version: "0.4.0"}}}
+	op := cluster.NewOperationPhase("/work", pinned, "/bin-path")
+	assert.Equal(t, "/bin-path/furyagent/0.4.0/furyagent", op.FuryagentPath)
+
+	oldLayout := config.KFDTools{Common: config.KFDToolsCommon{Furyagent: config.KFDTool{Version: "0.3.0"}}}
+	op = cluster.NewOperationPhase("/work", oldLayout, "/bin-path")
+	assert.Equal(t, "/bin-path/furyagent/0.3.0/furyagent", op.FuryagentPath)
+
+	// With the native VPN management there is no furyagent and no path.
+	op = cluster.NewOperationPhase("/work", config.KFDTools{}, "/bin-path")
+	assert.Empty(t, op.FuryagentPath)
 }

@@ -70,7 +70,8 @@ type KFDTools struct {
 }
 
 type KFDToolsCommon struct {
-	Furyagent KFDTool `yaml:"furyagent" validate:"required"`
+	// Furyagent is pinned by distributions that still use it for the VPN (see FeatureNativeVPN).
+	Furyagent KFDTool `yaml:"furyagent"`
 	Kubectl   KFDTool `yaml:"kubectl"   validate:"required"`
 	Kustomize KFDTool `yaml:"kustomize" validate:"required"`
 	Terraform KFDTool `yaml:"terraform"`
