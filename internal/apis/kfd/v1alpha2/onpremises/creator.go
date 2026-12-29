@@ -194,7 +194,7 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		c.dryRun,
 		c.stateStore,
 		c.keepOrphanPlugins,
-		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeatureMigrations),
+		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeaturePlugins),
 	)
 
 	preflight := create.NewPreFlight(

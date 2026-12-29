@@ -894,7 +894,7 @@ func (v *ClusterCreator) setupPhases(upgr *upgrade.Upgrade, upgradeFlag bool, st
 		v.dryRun,
 		v.stateStore,
 		v.keepOrphanPlugins,
-		cluster.IsForceEnabledForFeature(v.force, cluster.ForceFeatureMigrations),
+		cluster.IsForceEnabledForFeature(v.force, cluster.ForceFeaturePlugins),
 	)
 
 	preflight, err := create.NewPreFlight(

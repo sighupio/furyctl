@@ -16,6 +16,7 @@ import (
 const (
 	ForceFeatureAll              string = "all"
 	ForceFeatureMigrations       string = "migrations"
+	ForceFeaturePlugins          string = "plugins"
 	ForceFeatureUpgrades         string = "upgrades"
 	ForceFeaturePodsRunningCheck string = "pods-running-check"
 )

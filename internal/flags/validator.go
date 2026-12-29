@@ -174,7 +174,7 @@ func (*Validator) validateSpecificFlag(flagName string, value any) error {
 
 	case "force":
 		if slice, ok := value.([]any); ok {
-			validForceOptions := []string{"all", "upgrades", "migrations", "pods-running-check"}
+			validForceOptions := []string{"all", "upgrades", "migrations", "plugins", "pods-running-check"}
 
 			for _, item := range slice {
 				str, ok := item.(string)

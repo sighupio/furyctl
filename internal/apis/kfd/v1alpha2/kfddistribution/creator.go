@@ -139,7 +139,7 @@ func (c *ClusterCreator) Create(startFrom string, _, _ int) error {
 		c.dryRun,
 		c.stateStore,
 		c.keepOrphanPlugins,
-		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeatureMigrations),
+		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeaturePlugins),
 	)
 
 	preflight := create.NewPreFlight(

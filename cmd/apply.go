@@ -566,13 +566,14 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice(
 		"force",
 		[]string{},
-		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations, and deleting the plugins removed from spec.plugins. Options are: all, upgrades, migrations, pods-running-check",
+		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations, and deleting the plugins removed from spec.plugins. Options are: all, upgrades, migrations, plugins, pods-running-check",
 	)
 
 	if err := cmd.RegisterFlagCompletionFunc("force", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return []string{
 			cluster.ForceFeatureAll,
 			cluster.ForceFeatureMigrations,
+			cluster.ForceFeaturePlugins,
 			cluster.ForceFeaturePodsRunningCheck,
 			cluster.ForceFeatureUpgrades,
 		}, cobra.ShellCompDirectiveDefault
