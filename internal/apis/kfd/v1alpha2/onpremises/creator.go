@@ -189,6 +189,7 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		c.kfdManifest,
 		string(c.furyctlConf.Kind),
 		c.dryRun,
+		c.force,
 	)
 
 	preflight := create.NewPreFlight(
@@ -395,6 +396,7 @@ func (c *ClusterCreator) newDistributionPhase(
 		c.paths,
 		c.dryRun,
 		upgr,
+		c.force,
 	)
 
 	return upgrade.NewReducerOperatorPhaseDecorator[reducers.Reducers](

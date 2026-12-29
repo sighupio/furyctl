@@ -44,6 +44,7 @@ type Distribution struct {
 	dryRun      bool
 	shellRunner *shell.Runner
 	upgrade     *upgrade.Upgrade
+	force       []string
 	paths       cluster.CreatorPaths
 }
 
@@ -53,6 +54,7 @@ func NewDistribution(
 	kfdManifest config.KFD,
 	dryRun bool,
 	upgr *upgrade.Upgrade,
+	force []string,
 ) *Distribution {
 	phaseOp := cluster.NewOperationPhase(
 		path.Join(paths.WorkDir, cluster.OperationPhaseDistribution),
@@ -92,6 +94,7 @@ func NewDistribution(
 		),
 		dryRun:  dryRun,
 		upgrade: upgr,
+		force:   force,
 		paths:   paths,
 	}
 }
@@ -218,6 +221,11 @@ func (d *Distribution) prepare() (templatex.Config, error) {
 	mCfg.Data["checks"] = map[any]any{
 		"storageClassAvailable": storageClassAvailable,
 	}
+
+	mCfg.Data["options"]["replaceResources"] = cluster.IsForceEnabledForFeature(
+		d.force,
+		cluster.ForceFeatureReplaceResources,
+	)
 
 	if err := d.CopyKFDToConfig(&mCfg, d.paths.DistroPath); err != nil {
 		return templatex.Config{}, fmt.Errorf("error copying kfd to config: %w", err)

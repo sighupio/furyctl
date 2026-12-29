@@ -34,7 +34,7 @@ func TestValidator_Validate(t *testing.T) {
 					"skipDepsValidation": true,
 					"dryRun":             false,
 					"timeout":            3600,
-					"force":              []any{"all"},
+					"force":              []any{"all", "replace-resources"},
 				},
 			},
 			expectedErrors: 0,

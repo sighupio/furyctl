@@ -134,6 +134,7 @@ func (c *ClusterCreator) Create(startFrom string, _, _ int) error {
 		c.kfdManifest,
 		string(c.furyctlConf.Kind),
 		c.dryRun,
+		c.force,
 	)
 
 	preflight := create.NewPreFlight(
@@ -320,6 +321,7 @@ func (c *ClusterCreator) newDistributionPhase(
 		c.kfdManifest,
 		c.dryRun,
 		upgr,
+		c.force,
 	)
 
 	return upgrade.NewReducerOperatorPhaseDecorator[reducers.Reducers](

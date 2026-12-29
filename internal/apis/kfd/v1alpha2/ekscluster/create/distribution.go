@@ -59,6 +59,7 @@ func NewDistribution(
 	dryRun bool,
 	phase string,
 	upgr *upgrade.Upgrade,
+	force []string,
 ) *Distribution {
 	phaseOp := cluster.NewOperationPhase(
 		path.Join(paths.WorkDir, cluster.OperationPhaseDistribution),
@@ -70,6 +71,7 @@ func NewDistribution(
 		Distribution: &phases.Distribution{
 			OperationPhase:                     phaseOp,
 			DryRun:                             dryRun,
+			Force:                              force,
 			DistroPath:                         paths.DistroPath,
 			ConfigPath:                         paths.ConfigPath,
 			InfrastructureTerraformOutputsPath: infraOutputsPath,
@@ -282,6 +284,11 @@ func (d *Distribution) coreDistribution(
 			mCfg.Data["checks"] = map[any]any{
 				"storageClassAvailable": true,
 			}
+
+			mCfg.Data["options"]["replaceResources"] = cluster.IsForceEnabledForFeature(
+				d.Force,
+				cluster.ForceFeatureReplaceResources,
+			)
 
 			if err := d.CopyKFDToConfig(&mCfg, d.paths.DistroPath); err != nil {
 				return fmt.Errorf("error copying kfd to config: %w", err)
