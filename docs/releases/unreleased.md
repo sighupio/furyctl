@@ -13,6 +13,7 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 ### EKSCluster
 
 - [[#840](https://github.com/sighupio/furyctl/pull/840)] With a distribution that no longer ships furyagent, furyctl manages the VPN PKI in the VPN bucket and writes the client profiles itself. The new commands `create vpn-client`, `delete vpn-client`, `get vpn-clients` and `renew vpn-server-certificate` replace `furyagent configure openvpn-client`, and `apply` warns when the VPN server certificate expires within 30 days. With older distributions furyctl keeps using furyagent.
+- [[#847](https://github.com/sighupio/furyctl/pull/847)] The same VPN commands also work for a cluster made with the installer-eks modules without SD, where furyctl only manages the VPN and its certificates. Give them `--bucket` with the `vpn_bucket_name` output of the `vpn` module and `--region` with the region of the cluster, and furyctl reads no `furyctl.yaml`. `create vpn-client` also needs `--server` with the public IP of each VPN instance, for example `furyctl create vpn-client alice --bucket <vpn_bucket_name> --region eu-west-1 --server <vpn_ip>`. `create vpn-client --bucket` needs AWS CLI 2.17.34 or later. On a new cluster the first profile also creates the PKI, and the VPN instances use it within 5 minutes.
 
 ### Immutable
 

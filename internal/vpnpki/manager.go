@@ -35,6 +35,15 @@ const (
 	// ReuseMinValidity is how long an existing client certificate must still be
 	// valid to be reused in a new profile; otherwise a new one is issued.
 	ReuseMinValidity = 30 * 24 * time.Hour
+
+	// InitWait is how long InitServerPKI waits for another run that is creating the same PKI.
+	InitWait = 30 * time.Second
+	// Every initPoll InitServerPKI checks again whether the other run is done.
+	initPoll = time.Second
+
+	// The common prefix of ServerPrefix and ClientPrefix, so that one listing gives the whole PKI. S3
+	// lists consistently, and the AWS CLI splits only a PKI of more than 1000 objects into pages.
+	pkiPrefix = "pki/vpn"
 )
 
 var (
@@ -68,74 +77,31 @@ type Manager struct {
 	Store Store
 	// Now returns the current time. Nil means time.Now.
 	Now func() time.Time
+	// Sleep waits for d or until ctx ends, between two checks of InitServerPKI. Nil means a timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // EnsureServerPKI creates what is missing of the server side PKI, that is the CA,
-// the CRL, the server certificate and the tls-auth key. It never overwrites
-// existing objects.
+// the CRL, the server certificate and the tls-auth key. The only object it
+// overwrites is a server pair that does not match, which it repairs.
 func (m *Manager) EnsureServerPKI(ctx context.Context) (bool, error) {
-	hasCert, err := m.Store.Exists(ctx, KeyCACert)
-	if err != nil {
-		return false, fmt.Errorf("error while checking the CA certificate: %w", err)
-	}
+	return m.prepareServerPKI(ctx, false, time.Time{})
+}
 
-	hasKey, err := m.Store.Exists(ctx, KeyCAKey)
-	if err != nil {
-		return false, fmt.Errorf("error while checking the CA key: %w", err)
-	}
-
-	if hasCert != hasKey {
-		return false, fmt.Errorf("%w: %s and %s must both exist or both be missing", ErrInconsistentPKI, KeyCACert, KeyCAKey)
-	}
-
-	created := false
-	newCA := !hasCert
-
-	if newCA {
-		caCert, caKey, err := NewCA(m.now())
-		if err != nil {
-			return false, err
-		}
-
-		// The key goes first, so a run that stops halfway never leaves a CA certificate without its key.
-		if err := m.put(ctx, KeyCAKey, caKey); err != nil {
-			return false, err
-		}
-
-		if err := m.put(ctx, KeyCACert, caCert); err != nil {
-			return false, err
-		}
-
-		created = true
-	}
-
-	caCert, caKey, err := m.loadCA(ctx)
-	if err != nil {
-		return false, err
-	}
-
-	if !newCA {
-		if err := m.checkMissingCRL(ctx); err != nil {
-			return false, err
-		}
-	}
-
-	crlCreated, err := m.ensureCRL(ctx, caCert, caKey)
-	if err != nil {
-		return false, err
-	}
-
-	serverCreated, err := m.ensureServerCert(ctx, caCert, caKey)
-	if err != nil {
-		return false, err
-	}
-
-	taCreated, err := m.ensureTAKey(ctx)
-	if err != nil {
-		return false, err
-	}
-
-	return created || crlCreated || serverCreated || taCreated, nil
+// InitServerPKI is EnsureServerPKI for a store that several runs of furyctl may initialise at the
+// same time, as the bucket of a cluster made with the installer-eks modules without SD. It
+// writes every missing object with [Store.Create], so that of two runs only the one that creates
+// ca.key creates the CA, and the other one uses it.
+//
+// It never replaces nor repairs an object. A CA or a tls-auth key that is missing while the store
+// holds client certificates is refused, since a new one would invalidate every existing profile, and
+// so is a CA missing while the store holds any other object of the PKI. A CA key without its
+// certificate, or a server pair that is incomplete or does not match, can be another run between two
+// writes, so it checks again until wait has passed since the start, the time of the checks included,
+// and then returns [ErrInconsistentPKI]. The objects it created before such an error, as a missing CRL,
+// stay in the store.
+func (m *Manager) InitServerPKI(ctx context.Context, wait time.Duration) (bool, error) {
+	return m.prepareServerPKI(ctx, true, m.now().Add(wait))
 }
 
 // ClientMaterial returns what a profile for name needs, that is the CA
@@ -338,44 +304,330 @@ func (m *Manager) ServerNotAfter(ctx context.Context) (time.Time, error) {
 	return cert.NotAfter, nil
 }
 
-// checkMissingCRL refuses a CA that already exists and has lost its revocation list. The CA may have
-// revoked clients, so the list must never be replaced by a new empty one, which would accept the
-// revoked certificates again. The only exception is a PKI without any client certificate, as the one
-// that a first run interrupted before the list leaves behind.
-func (m *Manager) checkMissingCRL(ctx context.Context) error {
-	ok, err := m.Store.Exists(ctx, KeyCRL)
-	if err != nil || ok {
-		return wrapExists(KeyCRL, err)
-	}
-
-	clients, err := m.Store.List(ctx, ClientPrefix)
+// HasPKI tells whether the store holds any object of the VPN PKI. A PKI that lost some objects still
+// counts, so that the commands on it report what is missing instead of offering to create a new one.
+func (m *Manager) HasPKI(ctx context.Context) (bool, error) {
+	keys, err := m.Store.List(ctx, pkiPrefix)
 	if err != nil {
-		return fmt.Errorf("error while listing %s: %w", ClientPrefix, err)
+		return false, fmt.Errorf("error while listing %s: %w", pkiPrefix, err)
 	}
 
-	if len(clients) > 0 {
-		return fmt.Errorf(
-			"%w, %s does not exist while the CA has client certificates, and an empty list would accept "+
-				"the revoked ones again. Restore its last version from the versioning of the bucket",
-			ErrMissingCRL, KeyCRL)
-	}
-
-	return nil
+	return len(keys) > 0, nil
 }
 
-// ensureCRL creates an empty revocation list when there is none.
-func (m *Manager) ensureCRL(ctx context.Context, caCert, caKey []byte) (bool, error) {
-	ok, err := m.Store.Exists(ctx, KeyCRL)
-	if err != nil || ok {
-		return false, wrapExists(KeyCRL, err)
-	}
-
-	crl, err := Revoke(caCert, caKey, nil, nil, m.now())
+// prepareServerPKI is EnsureServerPKI, and InitServerPKI when standalone, with deadline as the end of its
+// wait. Standalone selects the conditional writes, the checks against a lost CA or tls-auth key and the
+// wait for another run instead of the repair of the server pair.
+//
+//nolint:revive // standalone selects the behaviour of InitServerPKI, documented above.
+func (m *Manager) prepareServerPKI(ctx context.Context, standalone bool, deadline time.Time) (bool, error) {
+	newCA, err := m.ensureCA(ctx, standalone, deadline)
 	if err != nil {
 		return false, err
 	}
 
-	return true, m.put(ctx, KeyCRL, crl)
+	caCert, caKey, err := m.loadCA(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	// A lost CRL or tls-auth key is checked before any of the remaining server side objects is created,
+	// so that a refused PKI gets nothing more than ensureCA wrote. A CA that already existed may have
+	// revoked clients, so its list must never be replaced by a new empty one that accepts
+	// them again. A standalone run keeps the tls-auth key of the existing profiles in the same way.
+	var lostCRL, lostTA error
+	if !newCA {
+		lostCRL = ErrMissingCRL
+	}
+
+	if standalone {
+		lostTA = ErrInconsistentPKI
+	}
+
+	crlMissing, err := m.missing(ctx, KeyCRL, lostCRL, "an empty list would accept the revoked ones again")
+	if err != nil {
+		return false, err
+	}
+
+	taMissing, err := m.missing(ctx, KeyTAKey, lostTA,
+		"a new key would make every existing profile fail the tls-auth check")
+	if err != nil {
+		return false, err
+	}
+
+	// The writes go by the checks above and never read an object again, so one lost after its check is
+	// never created blindly.
+	var crlCreated, taCreated bool
+
+	if crlMissing {
+		crl, err := Revoke(caCert, caKey, nil, nil, m.now())
+		if err != nil {
+			return false, err
+		}
+
+		if crlCreated, err = m.writeObject(ctx, standalone, KeyCRL, crl); err != nil {
+			return false, err
+		}
+	}
+
+	var serverCreated bool
+
+	if standalone {
+		serverCreated, err = m.awaitServerCert(ctx, caCert, caKey, deadline)
+	} else {
+		serverCreated, err = m.ensureServerCert(ctx, caCert, caKey)
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	if taMissing {
+		ta, err := NewTAKey()
+		if err != nil {
+			return false, err
+		}
+
+		if taCreated, err = m.writeObject(ctx, standalone, KeyTAKey, ta); err != nil {
+			return false, err
+		}
+	}
+
+	return newCA || crlCreated || serverCreated || taCreated, nil
+}
+
+// ensureCA creates the CA when the store has none, and tells whether this run created it.
+func (m *Manager) ensureCA(ctx context.Context, standalone bool, deadline time.Time) (bool, error) {
+	for {
+		keys, err := m.caKeys(ctx, standalone)
+		if err != nil {
+			return false, err
+		}
+
+		hasCert := slices.Contains(keys, KeyCACert)
+		hasKey := slices.Contains(keys, KeyCAKey)
+
+		switch {
+		case hasCert && hasKey:
+			return false, nil
+
+		case hasCert || (hasKey && !standalone):
+			return false, fmt.Errorf("%w: %s and %s must both exist or both be missing", ErrInconsistentPKI, KeyCACert, KeyCAKey)
+
+		case hasKey:
+			// The key without the certificate, as another run leaves it between the two writes.
+			over, err := m.waitFor(ctx, deadline)
+			if err != nil {
+				return false, err
+			}
+
+			if over {
+				return false, fmt.Errorf("%w, %s exists without %s and no other furyctl completed it in time. "+
+					"Restore %s from the versioning of the bucket", ErrInconsistentPKI, KeyCAKey, KeyCACert, KeyCACert)
+			}
+
+			continue
+
+		case standalone && len(keys) > 0:
+			// The other objects come only after the CA, so this is no run in progress but a CA that was lost.
+			return false, fmt.Errorf("%w, the CA is missing while the bucket holds other objects of the VPN PKI, "+
+				"such as %s, and a new CA would invalidate them. Restore %s and %s from the versioning of the bucket",
+				ErrInconsistentPKI, keys[0], KeyCACert, KeyCAKey)
+
+		default:
+			created, err := m.createCA(ctx, standalone)
+			if err != nil || created {
+				return created, err
+			}
+		}
+	}
+}
+
+// caKeys returns the objects that ensureCA decides on. A standalone run lists the whole PKI in one call,
+// so that the other objects show a lost CA, while EnsureServerPKI checks only the two CA objects.
+//
+//nolint:revive // standalone selects the behaviour of InitServerPKI.
+func (m *Manager) caKeys(ctx context.Context, standalone bool) ([]string, error) {
+	if standalone {
+		keys, err := m.Store.List(ctx, pkiPrefix)
+		if err != nil {
+			return nil, fmt.Errorf("error while listing %s: %w", pkiPrefix, err)
+		}
+
+		return keys, nil
+	}
+
+	keys := []string{}
+
+	for _, key := range []string{KeyCACert, KeyCAKey} {
+		ok, err := m.Store.Exists(ctx, key)
+		if err != nil {
+			return nil, wrapExists(key, err)
+		}
+
+		if ok {
+			keys = append(keys, key)
+		}
+	}
+
+	return keys, nil
+}
+
+// createCA writes a new CA and tells whether it did. The key goes first, so a run that stops halfway
+// never leaves a CA certificate without its key. In a standalone run the key also decides which run creates
+// the CA, and a run that finds it there already writes nothing.
+func (m *Manager) createCA(ctx context.Context, standalone bool) (bool, error) {
+	caCert, caKey, err := NewCA(m.now())
+	if err != nil {
+		return false, err
+	}
+
+	created, err := m.writeObject(ctx, standalone, KeyCAKey, caKey)
+	if err != nil || !created {
+		return false, err
+	}
+
+	created, err = m.writeObject(ctx, standalone, KeyCACert, caCert)
+	if err != nil {
+		return false, err
+	}
+
+	if !created {
+		return false, fmt.Errorf("%w, %s appeared while this run was creating the CA", ErrInconsistentPKI, KeyCACert)
+	}
+
+	return true, nil
+}
+
+// awaitServerCert creates the server pair when the store has none, and never replaces one. A pair that
+// is incomplete or does not match is checked again until deadline, since another run may be between
+// its two writes, as the creation of the PKI and furyctl renew vpn-server-certificate are.
+func (m *Manager) awaitServerCert(ctx context.Context, caCert, caKey []byte, deadline time.Time) (bool, error) {
+	for {
+		hasCert, err := m.Store.Exists(ctx, KeyServerCert)
+		if err != nil {
+			return false, wrapExists(KeyServerCert, err)
+		}
+
+		hasKey, err := m.Store.Exists(ctx, KeyServerKey)
+		if err != nil {
+			return false, wrapExists(KeyServerKey, err)
+		}
+
+		if !hasCert && !hasKey {
+			cert, key, err := IssueServer(caCert, caKey, m.now())
+			if err != nil {
+				return false, err
+			}
+
+			created, err := m.writeObject(ctx, true, KeyServerKey, key)
+			if err == nil && created {
+				created, err = m.writeObject(ctx, true, KeyServerCert, cert)
+			}
+
+			if err != nil || created {
+				return created, err
+			}
+
+			// Another run wrote first, and its pair is checked from the start.
+			continue
+		}
+
+		if hasCert && hasKey {
+			ok, err := m.serverPairMatches(ctx, caCert)
+			if err != nil || ok {
+				return false, err
+			}
+		}
+
+		over, err := m.waitFor(ctx, deadline)
+		if err != nil {
+			return false, err
+		}
+
+		if over {
+			return false, fmt.Errorf("%w, %s and %s are not a pair of the CA and no other furyctl completed them "+
+				"in time. furyctl renew vpn-server-certificate with the same --bucket and --region issues a new pair",
+				ErrInconsistentPKI, KeyServerCert, KeyServerKey)
+		}
+	}
+}
+
+// writeObject writes a new object and tells whether it did. A standalone run writes it only when it does
+// not exist, and leaves the one that another run wrote first.
+//
+//nolint:revive // standalone selects the conditional write of InitServerPKI.
+func (m *Manager) writeObject(ctx context.Context, standalone bool, key string, data []byte) (bool, error) {
+	if !standalone {
+		err := m.put(ctx, key, data)
+
+		return err == nil, err
+	}
+
+	err := m.Store.Create(ctx, key, data)
+	if errors.Is(err, ErrExists) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("error while creating %s: %w", key, err)
+	}
+
+	return true, nil
+}
+
+// waitFor waits before the next check of a standalone run, and tells when deadline has passed instead.
+func (m *Manager) waitFor(ctx context.Context, deadline time.Time) (bool, error) {
+	if !m.now().Before(deadline) {
+		return true, nil
+	}
+
+	if m.Sleep != nil {
+		return false, m.Sleep(ctx, initPoll)
+	}
+
+	t := time.NewTimer(initPoll)
+	defer t.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false, fmt.Errorf("error while waiting for the VPN PKI: %w", ctx.Err())
+	case <-t.C:
+		return false, nil
+	}
+}
+
+// missing tells whether key is missing and may be created. When lost is set, a key missing while the
+// store holds client certificates, which only a PKI that had key can have, is refused with an error
+// that wraps lost, and why tells what a new object would do. Without any client it is a first run
+// interrupted before key, which may create it.
+func (m *Manager) missing(ctx context.Context, key string, lost error, why string) (bool, error) {
+	ok, err := m.Store.Exists(ctx, key)
+	if err != nil || ok {
+		return false, wrapExists(key, err)
+	}
+
+	if lost == nil {
+		return true, nil
+	}
+
+	clients, err := m.Store.List(ctx, ClientPrefix)
+	if err != nil {
+		return false, fmt.Errorf("error while listing %s: %w", ClientPrefix, err)
+	}
+
+	if len(clients) == 0 {
+		return true, nil
+	}
+
+	// Another run may have created it between the two reads above.
+	ok, err = m.Store.Exists(ctx, key)
+	if err != nil || ok {
+		return false, wrapExists(key, err)
+	}
+
+	return false, fmt.Errorf("%w, %s does not exist while the CA has client certificates, and %s. "+
+		"Restore its last version from the versioning of the bucket", lost, key, why)
 }
 
 func (m *Manager) ensureServerCert(ctx context.Context, caCert, caKey []byte) (bool, error) {
@@ -389,21 +641,12 @@ func (m *Manager) ensureServerCert(ctx context.Context, caCert, caKey []byte) (b
 		return false, wrapExists(KeyServerKey, err)
 	}
 
+	// A renewal interrupted between the key and the certificate leaves a pair that does not
+	// match, which the VPN instances refuse to install. Issuing a new pair repairs it.
 	if hasCert && hasKey {
-		cert, err := m.get(ctx, KeyServerCert)
-		if err != nil {
+		ok, err := m.serverPairMatches(ctx, caCert)
+		if err != nil || ok {
 			return false, err
-		}
-
-		key, err := m.get(ctx, KeyServerKey)
-		if err != nil {
-			return false, err
-		}
-
-		// A renewal interrupted between the key and the certificate leaves a pair that does not
-		// match, which the VPN instances refuse to install. Issuing a new pair repairs it.
-		if CheckIssued(caCert, cert, key, "") == nil {
-			return false, nil
 		}
 	}
 
@@ -420,18 +663,19 @@ func (m *Manager) ensureServerCert(ctx context.Context, caCert, caKey []byte) (b
 	return true, m.put(ctx, KeyServerCert, cert)
 }
 
-func (m *Manager) ensureTAKey(ctx context.Context) (bool, error) {
-	ok, err := m.Store.Exists(ctx, KeyTAKey)
-	if err != nil || ok {
-		return false, wrapExists(KeyTAKey, err)
-	}
-
-	ta, err := NewTAKey()
+// serverPairMatches tells whether the stored server certificate and key are a pair that the CA signed.
+func (m *Manager) serverPairMatches(ctx context.Context, caCert []byte) (bool, error) {
+	cert, err := m.get(ctx, KeyServerCert)
 	if err != nil {
 		return false, err
 	}
 
-	return true, m.put(ctx, KeyTAKey, ta)
+	key, err := m.get(ctx, KeyServerKey)
+	if err != nil {
+		return false, err
+	}
+
+	return CheckIssued(caCert, cert, key, "") == nil, nil
 }
 
 // reusableClient returns the stored certificate and key of name when they can go in a new profile.

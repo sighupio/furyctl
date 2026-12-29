@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/sighupio/furyctl/cmd/vpn"
 	"github.com/sighupio/furyctl/internal/flags"
 	"github.com/sighupio/furyctl/internal/git"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
@@ -78,8 +79,11 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 
 				// Load global flags from --config file if specified
 				// This must happen before log file creation to prevent directory creation with unexpanded paths.
-				if err := flags.LoadAndMergeGlobalFlagsFromArgs(); err != nil {
-					logrus.Fatalf("%v", err)
+				// A VPN command on a bucket given with --bucket reads no furyctl.yaml, not even its global flags.
+				if !vpn.Standalone(cmd) {
+					if err := flags.LoadAndMergeGlobalFlagsFromArgs(); err != nil {
+						logrus.Fatalf("%v", err)
+					}
 				}
 
 				// Change working directory (if it is specified) as first thing so all the following paths are relative
@@ -165,7 +169,8 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				}
 
 				// The first load ran before the change of directory, so it did not read the furyctl.yaml of --workdir.
-				if viper.GetString("workdir") != "" {
+				// A VPN command on a bucket skips this one too.
+				if viper.GetString("workdir") != "" && !vpn.Standalone(cmd) {
 					if err := flags.LoadAndMergeGlobalFlagsFromArgs(); err != nil {
 						logrus.Fatalf("%v", err)
 					}
