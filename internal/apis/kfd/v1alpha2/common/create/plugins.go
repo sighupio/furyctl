@@ -307,15 +307,16 @@ type pluginsHelm struct {
 	Releases []pluginsEntry `yaml:"releases"`
 }
 
-// items lists the kustomize plugins and the helm releases. Helm repositories install nothing, so they are not items.
+// items lists the kustomize plugins and then the helm releases, the last one of each group first: the order to delete
+// them, as delete.sh does. Helm repositories install nothing, so they are not items.
 func (b pluginsBlock) items() []pluginItem {
 	items := make([]pluginItem, 0, len(b.Kustomize)+len(b.Helm.Releases))
 
-	for _, k := range b.Kustomize {
+	for _, k := range slices.Backward(b.Kustomize) {
 		items = append(items, pluginItem{kind: "kustomize", name: k.Name})
 	}
 
-	for _, r := range b.Helm.Releases {
+	for _, r := range slices.Backward(b.Helm.Releases) {
 		items = append(items, pluginItem{kind: "helm", name: r.Name, namespace: r.Namespace})
 	}
 
@@ -400,7 +401,7 @@ func (p *Plugins) storedPlugins() (pluginsBlock, error) {
 	return stored.Spec.Plugins, nil
 }
 
-// removedItems lists the items of stored that current lacks, in the stored order.
+// removedItems lists the items of stored that current lacks, in the order of items.
 func removedItems(stored pluginsBlock, current []pluginItem) []pluginItem {
 	removed := []pluginItem{}
 
