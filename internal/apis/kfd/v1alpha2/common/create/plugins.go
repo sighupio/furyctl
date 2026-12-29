@@ -327,9 +327,9 @@ func (b pluginsBlock) items() []pluginItem {
 // with its {env://} and {file://} values resolved, lists it. The stored configuration is the only record of what
 // furyctl installed: nothing found live in the cluster is deleted.
 func (p *Plugins) removedPlugins(rendered map[any]any) ([]pluginItem, error) {
-	stored, ok := p.storedPlugins()
-	if !ok {
-		return nil, nil
+	stored, err := p.storedPlugins()
+	if err != nil {
+		return nil, err
 	}
 
 	var current pluginsConfig
@@ -371,8 +371,9 @@ func withoutDynamic(items []pluginItem) []pluginItem {
 	})
 }
 
-// storedPlugins reads spec.plugins of the configuration stored by the last apply; false when it cannot be read.
-func (p *Plugins) storedPlugins() (pluginsBlock, bool) {
+// storedPlugins reads spec.plugins of the configuration stored by the last apply. When the read fails, the run stops
+// before it stores the new configuration over the only record of the removed plugins.
+func (p *Plugins) storedPlugins() (pluginsBlock, error) {
 	var stored pluginsConfig
 
 	raw, err := p.stateStore.GetConfig()
@@ -380,19 +381,23 @@ func (p *Plugins) storedPlugins() (pluginsBlock, bool) {
 		err = yamlx.UnmarshalV2(raw, &stored)
 	}
 
-	if errors.Is(err, state.ErrConfigNotFound) {
+	switch {
+	case errors.Is(err, state.ErrConfigNotFound):
 		logrus.Info("No previous configuration in the cluster, no plugin will be deleted")
 
-		return pluginsBlock{}, false
-	}
+		return pluginsBlock{}, nil
 
-	if err != nil {
+	case err != nil && (p.keepOrphans || p.dryRun):
 		logrus.Warnf("Could not read the previous configuration from the cluster, no plugin will be deleted: %v", err)
 
-		return pluginsBlock{}, false
+		return pluginsBlock{}, nil
+
+	case err != nil:
+		return pluginsBlock{}, fmt.Errorf(
+			"error looking for removed plugins, use --keep-orphan-plugins to skip this check: %w", err)
 	}
 
-	return stored.Spec.Plugins, true
+	return stored.Spec.Plugins, nil
 }
 
 // removedItems lists the items of stored that current lacks, in the stored order.
