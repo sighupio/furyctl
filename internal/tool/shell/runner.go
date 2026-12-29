@@ -56,6 +56,18 @@ func (r *Runner) Run(args ...string) (string, error) {
 	return out, nil
 }
 
+// Stdout runs a script whose stdout is data. Run also returns stderr, where a tool can write a warning.
+func (r *Runner) Stdout(args ...string) (string, error) {
+	cmd, id := r.newCmd(args, nil, nil)
+	defer r.deleteCmd(id)
+
+	if err := cmd.Run(); err != nil {
+		return "", err //nolint:wrapcheck // The error names the command.
+	}
+
+	return cmd.Log.Out.String(), nil
+}
+
 func (r *Runner) Stop() error {
 	for _, cmd := range r.cmds {
 		if err := cmd.Stop(); err != nil {

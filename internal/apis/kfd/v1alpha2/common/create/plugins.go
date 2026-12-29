@@ -497,13 +497,23 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		return nil
 	}
 
-	for _, item := range removed {
-		if _, err := p.shellRunner.Run(p.pruneCommand(item, "--check")...); err != nil {
+	deleted := make([]string, 0, len(removed))
+
+	for i, item := range removed {
+		// The script lists the volumes that the delete takes with the plugin, one for each line.
+		volumes, err := p.shellRunner.Stdout(p.pruneCommand(item, "--check")...)
+		if err != nil {
 			return fmt.Errorf("error checking plugin %s: %w", item.name, err)
+		}
+
+		deleted = append(deleted, list[i])
+
+		for volume := range strings.FieldsFuncSeq(volumes, func(r rune) bool { return r == '\n' }) {
+			deleted = append(deleted, "    with its data: "+volume)
 		}
 	}
 
-	warnList("these plugins were removed from spec.plugins and will be deleted from the cluster:", list)
+	warnList("these plugins were removed from spec.plugins and will be deleted from the cluster:", deleted)
 
 	confirmed, err := cluster.AskConfirmationWithMessage(p.force,
 		"\nWARNING: the plugins listed above will be deleted from the cluster.")
