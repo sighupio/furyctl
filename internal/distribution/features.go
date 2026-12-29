@@ -25,6 +25,7 @@ const (
 	FeatureKubernetesLogTypes = Feature("KubernetesLogTypes")
 	FeatureKappSupport        = Feature("KappSupport")
 	FeatureOpenTofuSupport    = Feature("OpenTofuSupport")
+	FeatureOCIArtifacts       = Feature("OCIArtifacts")
 	// FeatureNativeVPN means that furyctl manages the OpenVPN PKI and client profiles itself, without
 	// furyagent.
 	FeatureNativeVPN = Feature("NativeVPN")
@@ -58,6 +59,9 @@ func HasFeature(kfd config.KFD, name Feature) bool {
 
 	case FeatureOpenTofuSupport:
 		return hasFeatureOpenTofuSupport(kfd)
+
+	case FeatureOCIArtifacts:
+		return hasFeatureOCIArtifacts(kfd)
 
 	case FeatureNativeVPN:
 		return hasFeatureNativeVPN(kfd)
@@ -118,6 +122,22 @@ func hasFeatureTracingModule(kfd config.KFD) bool {
 	}
 
 	return v1.GreaterThanOrEqual(v1264)
+}
+
+// hasFeatureOCIArtifacts tells whether registry.sighup.io/sd has all the artifacts of the SD version. The Immutable
+// installers of v1.35.0 and v1.35.1 lack the sha256 or update pins that the OCI path needs.
+func hasFeatureOCIArtifacts(kfd config.KFD) bool {
+	v1, err := semver.NewVersion(kfd.Version)
+	if err != nil {
+		return false
+	}
+
+	v1352, err := semver.NewVersion("v1.35.2")
+	if err != nil {
+		return false
+	}
+
+	return v1.GreaterThanOrEqual(v1352)
 }
 
 func hasFeatureUtilitiesModule(kfd config.KFD) bool {

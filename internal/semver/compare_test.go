@@ -136,3 +136,32 @@ func TestGetConstraint(t *testing.T) {
 		})
 	}
 }
+
+func TestIsFullVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]bool{
+		"v1.36.1":            true,
+		"1.36.1":             true,
+		"v1.36.5-rev.1-rc.1": true,
+		"v1.36.1+build.1":    true,
+		"":                   false,
+		"main":               false,
+		"v1.36":              false,
+		"123":                false,
+		"2-rewrite":          false,
+		"v2-rewrite":         false,
+		"1234-fix-etcd":      false,
+		"7733d66f":           false,
+		"v1.36.1/fix":        false,
+		"release-v1.36.1":    false,
+	}
+
+	for version, want := range tests {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, semver.IsFullVersion(version))
+		})
+	}
+}

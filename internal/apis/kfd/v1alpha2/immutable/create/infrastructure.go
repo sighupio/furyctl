@@ -138,6 +138,10 @@ func (i *Infrastructure) Exec(_ string, upgradeState *upgrade.State) error {
 			return err
 		}
 
+		if err := downloadUpgradeAssets(i.Path, i.kfdManifest, i.furyctlConf.Spec.Infrastructure); err != nil {
+			return err
+		}
+
 		hasPlaybook, err := loadBalancerPlaybookShipped(i.ansibleTemplatesPath())
 		if err != nil {
 			return err
@@ -154,6 +158,10 @@ func (i *Infrastructure) Exec(_ string, upgradeState *upgrade.State) error {
 		logrus.Debug("running an upgrade, skipping nodes bootstrap...")
 
 		if err := i.renderAnsible(); err != nil {
+			return err
+		}
+
+		if err := downloadUpgradeAssets(i.Path, i.kfdManifest, i.furyctlConf.Spec.Infrastructure); err != nil {
 			return err
 		}
 
@@ -240,6 +248,13 @@ func (i *Infrastructure) renderAnsible() error {
 	if err != nil {
 		return fmt.Errorf("error building version vars: %w", err)
 	}
+
+	addUpgradeAssetsVars(
+		versionVars,
+		i.Path,
+		i.kfdManifest.Kubernetes.Immutable.Installer,
+		i.furyctlConf.Spec.Infrastructure.UpgradeFiles,
+	)
 
 	mCfg.Data["versions"] = versionVars
 

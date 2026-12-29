@@ -42,6 +42,8 @@ spec:
     ssh:
       username: core
       privateKeyPath: /key
+    upgradeFiles:
+      source: furyctl
   kubernetes:
     advanced:
       users:
@@ -75,6 +77,10 @@ spec:
 
 	if c.Spec.Infrastructure.IpxeServer == nil || c.Spec.Infrastructure.IpxeServer.Url != "https://ipxe.example.com:8080" {
 		t.Errorf("IpxeServer.Url did not decode")
+	}
+
+	if uf := c.Spec.Infrastructure.UpgradeFiles; uf == nil || uf.Source == nil || *uf.Source != "furyctl" {
+		t.Errorf("UpgradeFiles.Source did not decode")
 	}
 
 	if c.Spec.Infrastructure.Proxy == nil || c.Spec.Infrastructure.Proxy.Http == nil {

@@ -74,7 +74,7 @@ func (s clusterState) assess(controlPlane []string) (string, error) {
 
 	case len(s.Reachable) == 0:
 		return fmt.Sprintf(
-			"furyctl could not read these hosts: %s. It continues as if the cluster does not exist. "+
+			"furyctl could not read these hosts: %s. "+
 				"A first apply gives this message, because the infrastructure phase creates those "+
 				"hosts. If the cluster is there, stop furyctl and make sure that these hosts answer.",
 			strings.Join(s.Unreachable, ", "),
@@ -82,8 +82,8 @@ func (s clusterState) assess(controlPlane []string) (string, error) {
 
 	case len(s.Unreachable) > 0:
 		return fmt.Sprintf(
-			"furyctl could not read these hosts: %s. The other hosts answer and hold no cluster, "+
-				"so furyctl continues, and the infrastructure phase boots the hosts that do not answer.",
+			"furyctl could not read these hosts: %s. The other hosts answer and hold no cluster. "+
+				"The infrastructure phase boots the hosts that do not answer.",
 			strings.Join(s.Unreachable, ", "),
 		), nil
 
@@ -123,6 +123,39 @@ func (s clusterState) unreachableError(controlPlane []string) error {
 		errClusterUnreachable,
 		strings.Join(s.KubeletConfHosts, ", "),
 	)
+}
+
+// assessNoCluster decides what to do when no control plane host gave admin.conf. The kubeconfig is
+// the file that an earlier apply saved, and probeErr is the result of probeSavedKubeconfig. No error
+// means that the cluster exists, and to continue would apply it as a first install, without the
+// checks of the stored configuration.
+func assessNoCluster(kubeconfig string, probeErr error, upgrade bool) (string, error) {
+	switch {
+	case probeErr == nil:
+		return "", fmt.Errorf(
+			"%w: no control plane host gives its kubeconfig, but the Kubernetes API of %s answers. "+
+				"Make sure that this machine reaches the hosts over SSH, then apply again",
+			errClusterUnreachable,
+			kubeconfig,
+		)
+
+	case upgrade:
+		return "", fmt.Errorf(
+			"%w: --upgrade needs a cluster, and no control plane host gives its kubeconfig. Make sure "+
+				"that this machine reaches the hosts over SSH, or apply without --upgrade to create the cluster",
+			errClusterUnreachable,
+		)
+
+	case errors.Is(probeErr, os.ErrNotExist):
+		return "", nil
+
+	default:
+		return fmt.Sprintf(
+			"The kubeconfig of an earlier apply, %s, does not show that the cluster exists: %v",
+			kubeconfig,
+			probeErr,
+		), nil
+	}
 }
 
 // summary gives one line that says what the preflight check found.

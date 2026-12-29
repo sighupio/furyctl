@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -64,15 +66,18 @@ func (g *GoGetterClient) DownloadWithMode(
 	mode getter.ClientMode,
 	decompressors map[string]getter.Decompressor,
 ) error {
+	// An oci:// source has one getter. The other protocols only hide its error.
+	isOCI := strings.HasPrefix(src, "oci://")
+
 	protocols := []string{""}
-	if !g.URLHasForcedProtocol(src) {
+	if !isOCI && !g.URLHasForcedProtocol(src) {
 		protocols = g.protocols
 	}
 
 	for _, protocol := range protocols {
 		fullSrc := fmt.Sprintf("%s%s", protocol, src)
 
-		logrus.Debugf("Downloading '%s' in '%s'", fullSrc, dst)
+		logrus.Debugf("Downloading '%s' in '%s'", Redact(fullSrc), dst)
 		client := &getter.Client{
 			Src:  fullSrc,
 			Dst:  dst,
@@ -82,6 +87,7 @@ func (g *GoGetterClient) DownloadWithMode(
 					Copy:         true,
 					IgnoreTopDot: g.ignoreTopDot,
 				},
+				"oci": &gogetterx.OCIGetter{CacheDir: gogetterx.OCICacheDir},
 				"git": new(getter.GitGetter),
 				"gcs": new(getter.GCSGetter),
 				"hg":  new(getter.HgGetter),
@@ -116,13 +122,32 @@ func (g *GoGetterClient) DownloadWithMode(
 			return client.Get()
 		})
 		if err == nil {
-			return nil
+			return removeGitDir(dst)
 		}
 
-		logrus.Debug(err)
+		if isOCI {
+			return err //nolint:wrapcheck // The getter error names the reference.
+		}
+
+		logrus.Debug(Redact(err.Error()))
 	}
 
 	return ErrDownloadOptionsExhausted
+}
+
+// removeGitDir removes the .git folder of a download. Its config file has the URL of the clone with the credentials,
+// and the download goes to the cache, to vendor and to the air-gapped bundle.
+func removeGitDir(dst string) error {
+	// Not Stat: a link can point to the repository of the user.
+	if fi, err := os.Lstat(dst); err != nil || !fi.IsDir() {
+		return nil //nolint:nilerr // A file has no .git folder.
+	}
+
+	if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
+		return fmt.Errorf("error removing .git subfolder: %w", err)
+	}
+
+	return nil
 }
 
 // probeContentLength HEADs a download to learn its size, for when the GET response has no
@@ -143,7 +168,7 @@ func probeContentLength(src string) int64 {
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		logrus.Debugf("progress: HEAD probe for '%s' failed: %v", src, err)
+		logrus.Debugf("progress: HEAD probe for '%s' failed: %s", Redact(src), Redact(err.Error()))
 
 		return -1
 	}
