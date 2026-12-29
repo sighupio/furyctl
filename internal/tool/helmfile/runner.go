@@ -16,6 +16,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/sirupsen/logrus"
 
+	"github.com/sighupio/furyctl/internal/tool/mise"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 )
 
@@ -38,8 +39,8 @@ type Runner struct {
 }
 
 func NewRunner(executor execx.Executor, paths Paths) *Runner {
-	if paths.PluginsDir != "" {
-		if err := os.Setenv("HELM_PLUGINS", paths.PluginsDir); err != nil {
+	for k, v := range mise.Env("helmfile", paths.PluginsDir) {
+		if err := os.Setenv(k, v); err != nil {
 			logrus.Fatal(err)
 		}
 	}
@@ -131,9 +132,6 @@ func (r *Runner) newCmd(args []string, out, errOut io.Writer) (*execx.Cmd, strin
 		Out:      out,
 		Err:      errOut,
 		WorkDir:  r.paths.WorkDir,
-		// Disable helmfile's "newer version available" check: it hits the network on every
-		// invocation (including `version`), which slows things down and breaks air-gapped runs.
-		Env: []string{"HELMFILE_UPGRADE_NOTICE_DISABLED=1"},
 	})
 
 	id := uuid.NewString()

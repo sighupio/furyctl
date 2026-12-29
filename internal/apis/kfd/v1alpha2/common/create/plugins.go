@@ -17,6 +17,7 @@ import (
 	"github.com/sighupio/furyctl/internal/cluster"
 	"github.com/sighupio/furyctl/internal/distribution"
 	"github.com/sighupio/furyctl/internal/tool/helmfile"
+	"github.com/sighupio/furyctl/internal/tool/mise"
 	"github.com/sighupio/furyctl/internal/tool/shell"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	iox "github.com/sighupio/furyctl/internal/x/io"
@@ -60,7 +61,7 @@ func NewPlugins(
 			helmfile.Paths{
 				Helmfile:   phaseOp.HelmfilePath,
 				WorkDir:    phaseOp.Path,
-				PluginsDir: path.Join(paths.BinPath, "helm", "plugins"),
+				PluginsDir: mise.HelmPluginsDir(paths.BinPath),
 			},
 		),
 		shellRunner: shell.NewRunner(

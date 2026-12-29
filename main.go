@@ -22,6 +22,7 @@ import (
 
 	"github.com/sighupio/furyctl/cmd"
 	"github.com/sighupio/furyctl/internal/app"
+	"github.com/sighupio/furyctl/internal/flags"
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 	osx "github.com/sighupio/furyctl/internal/x/os"
 	statusx "github.com/sighupio/furyctl/internal/x/status"
@@ -42,8 +43,6 @@ func main() {
 func exec() int {
 	wg := &sync.WaitGroup{}
 
-	wg.Go(func() { checkNewRelease(version) })
-
 	log := &logrus.Logger{
 		Out: os.Stdout,
 		Formatter: &logrus.TextFormatter{
@@ -61,13 +60,20 @@ func exec() int {
 		OSArch:    osArch,
 	}
 
+	root := cmd.NewRootCmd()
+
+	// The release message would go into the output of the command of exec, or into the eval of env.
+	if c, _, err := root.Find(os.Args[1:]); err != nil || (c.Name() != flags.CommandExec && c.Name() != flags.CommandEnv) {
+		wg.Go(func() { checkNewRelease(version) })
+	}
+
 	defer wg.Wait()
 
 	execx.HandleSignals()
 
 	defer osx.RemoveTempDirs()
 
-	if _, err := cmd.NewRootCmd().ExecuteC(); err != nil {
+	if _, err := root.ExecuteC(); err != nil {
 		statusx.Error(err.Error())
 
 		// The global logger writes to the terminal and to the log file. Before the root pre-run

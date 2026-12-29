@@ -37,6 +37,8 @@ var commandsPerSection = map[string][]string{
 	flags.CommandConnect:  {"furyctl connect openvpn"},
 	flags.CommandRenew:    {"furyctl renew certificates", "furyctl renew kubeconfigs"},
 	flags.CommandDump:     {"furyctl dump template", "furyctl dump cli-reference"},
+	flags.CommandExec:     {"furyctl exec"},
+	flags.CommandEnv:      {"furyctl env"},
 }
 
 // flagsNotInTheTable names the flags that the table does not list on purpose.
