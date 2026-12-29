@@ -44,6 +44,13 @@ type SpecInfrastructure struct {
 	Nodes         []SpecInfrastructureNode         `yaml:"nodes"`
 	Proxy         *SpecInfrastructureProxy         `yaml:"proxy,omitempty"`
 	Ssh           SpecInfrastructureSSH            `yaml:"ssh"`
+	UpgradeFiles  *SpecInfrastructureUpgradeFiles  `yaml:"upgradeFiles,omitempty"`
+}
+
+// SpecInfrastructureUpgradeFiles selects where the nodes get the sysext and Flatcar update files during an upgrade.
+type SpecInfrastructureUpgradeFiles struct {
+	// Source is registry (the default: the nodes pull the files) or furyctl (furyctl downloads, the roles copy).
+	Source *string `yaml:"source,omitempty"`
 }
 
 // SpecInfrastructureNode is referenced by name in furyctl (node ignition/boot
@@ -119,6 +126,8 @@ type SpecKubernetesAdvancedUsers struct {
 }
 
 type SpecKubernetesControlPlane struct {
+	// Address is host:port. kubeadm writes it in admin.conf as the server of the cluster.
+	Address string   `yaml:"address"`
 	Members []Member `yaml:"members"`
 }
 

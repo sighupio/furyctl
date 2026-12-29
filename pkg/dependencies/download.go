@@ -158,6 +158,74 @@ func (dd *Downloader) DownloadAll(kfd config.KFD, kind string) ([]error, []strin
 	}
 }
 
+// versionSource gives the source of a module or an installer whose kfd.yaml version is not a ref: a local folder
+// (it starts with /, ./ or ../, relative to the working directory) or a go-getter URL (it has :: or ://).
+func versionSource(version string) (string, bool) {
+	if strings.Contains(version, "::") || strings.Contains(version, "://") {
+		return version, true
+	}
+
+	if !strings.HasPrefix(version, "/") && !strings.HasPrefix(version, "./") && !strings.HasPrefix(version, "../") {
+		return "", false
+	}
+
+	if abs, err := filepath.Abs(version); err == nil {
+		return abs, true
+	}
+
+	return version, true
+}
+
+// clientFor copies a local folder without the dot folders at its top, for example .git, like --distro-location.
+func clientFor(c netx.Client, src string) netx.Client {
+	if s, ok := c.(netx.TopDotSkipper); ok && filepath.IsAbs(src) {
+		return s.WithoutTopDotFiles()
+	}
+
+	return c
+}
+
+// moduleDirectSource gives the source of a module that needs no GitHub probe: the local folder or the URL of its
+// version, or else the registry. The function adds the source rule to a download error.
+func moduleDirectSource(name, version string) (string, func(error) error, bool) {
+	if src, ok := versionSource(version); ok {
+		return src, func(err error) error { return err }, true
+	}
+
+	src, ok := moduleOCIRef(dist.Sources, name, version)
+
+	return src, dist.OCIError, ok
+}
+
+// removeGitDir removes the .git folder that comes from a cache entry of an older furyctl. The client removes it from
+// a new download.
+func removeGitDir(dst string) error {
+	if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
+		return fmt.Errorf("error removing .git subfolder: %w", err)
+	}
+
+	return nil
+}
+
+// moduleDownloadError removes the module folder, so that --skip-deps-download cannot use an older or a partial copy.
+func moduleDownloadError(name, dst string, err error) error {
+	if rmErr := os.RemoveAll(dst); rmErr != nil {
+		logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
+	}
+
+	return fmt.Errorf("%w '%s': %w", ErrDownloadingModule, name, err)
+}
+
+// moduleOCIRef gives the OCI source of a module. The registry path uses the kfd.yaml key, except opa, which is
+// published as policy.
+func moduleOCIRef(sources, name, version string) (string, bool) {
+	if name == "opa" {
+		name = "policy"
+	}
+
+	return dist.OCIRef(sources, "modules/"+name, version)
+}
+
 func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) error {
 	modulePrefixes := []string{"kubernetes-fury", "fury-kubernetes", "module"}
 	modules := kfd.Modules
@@ -200,10 +268,22 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				return
 			}
 
+			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
+
+			if src, wrap, ok := moduleDirectSource(name, version); ok {
+				logrus.Infof("Downloading module %s from %s", name, netx.Redact(src))
+
+				if err := clientFor(dd.client, src).Download(src, dst); err != nil {
+					errCh <- moduleDownloadError(name, dst, wrap(err))
+				} else if err := removeGitDir(dst); err != nil {
+					errCh <- err
+				}
+
+				return
+			}
+
 			errs := []error{}
 			retries := map[string]int{}
-
-			dst := filepath.Join(dd.basePath, "vendor", "modules", name)
 
 			for _, prefix := range modulePrefixes {
 				src := fmt.Sprintf("git::%s/%s-%s?ref=%s&depth=1", gitPrefix, prefix, name, version)
@@ -212,7 +292,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 
 				req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, moduleURL, nil)
 				if err != nil {
-					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, moduleURL, err)
+					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err)
 
 					return
 				}
@@ -221,13 +301,13 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				if err != nil {
 					if resp != nil && resp.Body != nil {
 						if berr := resp.Body.Close(); berr != nil {
-							errCh <- fmt.Errorf("%w '%s' (url: %s): %w, %w", ErrDownloadingModule, name, moduleURL, err, berr)
+							errCh <- fmt.Errorf("%w '%s' (url: %s): %w, %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err, berr)
 
 							return
 						}
 					}
 
-					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, moduleURL, err)
+					errCh <- fmt.Errorf("%w '%s' (url: %s): %w", ErrDownloadingModule, name, netx.Redact(moduleURL), err)
 
 					return
 				}
@@ -245,7 +325,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 								"%w '%s (url: %s)': please check if module exists or credentials are correctly configured",
 								ErrModuleNotFound,
 								name,
-								moduleURL,
+								netx.Redact(moduleURL),
 							),
 						)
 					}
@@ -254,7 +334,7 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				}
 
 				if err := dd.client.Download(src, dst); err != nil {
-					errs = append(errs, fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err))
+					errs = append(errs, fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, netx.Redact(src), err))
 					if _, err := os.Stat(dst); err == nil {
 						if err := os.RemoveAll(dst); err != nil {
 							logrus.Warningf("Error while cleaning up folder after failing download: %v", err)
@@ -275,10 +355,8 @@ func (dd *Downloader) DownloadModules(kfd config.KFD, gitPrefix, kind string) er
 				return
 			}
 
-			if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
-				errCh <- fmt.Errorf("error removing .git subfolder: %w", err)
-
-				return
+			if err := removeGitDir(dst); err != nil {
+				errCh <- err
 			}
 		}()
 	}
@@ -329,13 +407,36 @@ func (dd *Downloader) DownloadInstallers(installers config.KFDKubernetes, gitPre
 			src = fmt.Sprintf("git::%s/fury-kubernetes-on-premises?ref=%s&depth=1", gitPrefix, version)
 		}
 
-		if err := dd.client.Download(src, dst); err != nil {
-			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, src, err)
+		client := dd.client
+
+		if vsrc, ok := versionSource(version); ok {
+			logrus.Infof("Downloading installer %s from %s", name, netx.Redact(vsrc))
+
+			src, client = vsrc, clientFor(dd.client, vsrc)
 		}
 
-		err := os.RemoveAll(filepath.Join(dst, ".git"))
-		if err != nil {
-			return fmt.Errorf("error removing .git subfolder: %w", err)
+		ociSrc, isOCI := dist.OCIRef(dist.Sources, "installers/"+name, version)
+		if isOCI {
+			logrus.Infof("Downloading installer %s %s from %s", name, version, ociSrc)
+
+			src = ociSrc
+		}
+
+		if err := client.Download(src, dst); err != nil {
+			if isOCI {
+				// Do not leave an older or a partial installer for --skip-deps-download.
+				if rmErr := os.RemoveAll(dst); rmErr != nil {
+					logrus.Warningf("Error while cleaning up folder after failing download: %v", rmErr)
+				}
+
+				return fmt.Errorf("%w '%s': %w", dist.ErrDownloadingFolder, name, dist.OCIError(err))
+			}
+
+			return fmt.Errorf("%w '%s': %v", dist.ErrDownloadingFolder, netx.Redact(src), err)
+		}
+
+		if err := removeGitDir(dst); err != nil {
+			return err
 		}
 	}
 
@@ -594,7 +695,7 @@ func physicalPath(p string) string {
 func createURL(prefix, name, version string) string {
 	kindPrefix := "releases/tag"
 
-	if _, err := semver.NewVersion(semver.EnsurePrefix(version)); err != nil {
+	if !semver.IsFullVersion(version) {
 		kindPrefix = "tree"
 	}
 
