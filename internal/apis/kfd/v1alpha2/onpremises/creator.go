@@ -235,6 +235,12 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		if err != nil {
 			return err
 		}
+		// A run that finds staged workers saves the configuration before the plugins phase, or without it.
+		if existingUpgradeState.HasStagedWorkers() {
+			if err := pluginsPhase.CheckRemoved(true, c.phase, true); err != nil {
+				return fmt.Errorf("error while checking the removed plugins: %w", err)
+			}
+		}
 		if action == stagedUpgradeFinalize {
 			if c.dryRun {
 				existingUpgradeState.StagedWorkers.ReadyForResume = true
@@ -338,6 +344,12 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		if err := preupgradePhase.Exec(); err != nil {
 			return fmt.Errorf("error while executing preupgrade phase: %w", err)
 		}
+	}
+
+	// A run that stages workers saves the configuration before the plugins phase, one with --upgrade-node without it.
+	savesEarly := c.upgradeNode != "" || (len(workerNodes) > 0 && upgr.IncludesWorkerUpgrade)
+	if err := pluginsPhase.CheckRemoved(status.ClusterExists, c.phase, savesEarly); err != nil {
+		return fmt.Errorf("error while checking the removed plugins: %w", err)
 	}
 
 	appliedUpgradeState, err := c.executePhase(

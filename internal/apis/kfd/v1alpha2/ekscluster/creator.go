@@ -332,6 +332,15 @@ func (v *ClusterCreator) CreateAsync(
 		}
 	}
 
+	// The infrastructure phase alone does not save the configuration.
+	if v.phase != cluster.OperationPhaseInfrastructure {
+		if err := phases.CheckRemoved(status.ClusterExists, v.phase, false); err != nil {
+			errCh <- fmt.Errorf("error while checking the removed plugins: %w", err)
+
+			return
+		}
+	}
+
 	switch v.phase {
 	case cluster.OperationPhaseInfrastructure:
 		if err := v.infraPhase(phases.Infrastructure, vpnConnector); err != nil {

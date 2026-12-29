@@ -29,7 +29,11 @@ import (
 	yamlx "github.com/sighupio/furyctl/pkg/x/yaml"
 )
 
-var errPruneAbortedByUser = errors.New("operation aborted by user")
+var (
+	errPruneAbortedByUser = errors.New("operation aborted by user")
+	errRemovalRefused     = errors.New("an apply with these flags would save the configuration without deleting the " +
+		"plugins removed from furyctl.yaml: put them back and remove them in a later apply, or use --keep-orphan-plugins")
+)
 
 type Plugins struct {
 	*cluster.OperationPhase
@@ -46,7 +50,9 @@ type Plugins struct {
 	stateStore     state.Storer
 	keepOrphans    bool
 	force          bool
-	// Set by the first run: --post-apply-phases runs the phase again before the configuration
+	// The removed plugins to delete, already checked and confirmed.
+	orphans []pluginItem
+	// Set by the first check: --post-apply-phases runs the phase again before the configuration
 	// is stored, and that run must not ask or delete again.
 	orphansChecked bool
 }
@@ -103,12 +109,16 @@ func (p *Plugins) Exec() error {
 
 	p.applied = false
 
-	specPlugins, hasPlugins, err := p.renderTemplates()
-	if err != nil {
+	if err := p.CreateRootFolder(); err != nil {
+		return fmt.Errorf("error creating plugins phase folder: %w", err)
+	}
+
+	// CheckRemoved did this already, unless the cluster did not exist yet.
+	if err := p.checkOrphans(true); err != nil {
 		return err
 	}
 
-	orphans, err := p.orphansToPrune(specPlugins)
+	specPlugins, hasPlugins, err := p.renderTemplates()
 	if err != nil {
 		return err
 	}
@@ -116,7 +126,7 @@ func (p *Plugins) Exec() error {
 	if !hasPlugins {
 		logrus.Info("Skipping plugins phase as spec.plugins is not defined")
 
-		return p.prune(orphans)
+		return p.prune()
 	}
 
 	p.applied = pluginsApplied(specPlugins)
@@ -129,7 +139,7 @@ func (p *Plugins) Exec() error {
 
 	// Delete first: helm uninstall deletes by name, so after the apply it would also delete the objects that a new
 	// plugin took over from the removed release.
-	if err := p.prune(orphans); err != nil {
+	if err := p.prune(); err != nil {
 		return err
 	}
 
@@ -142,12 +152,22 @@ func (p *Plugins) Exec() error {
 	return nil
 }
 
-// renderTemplates renders the plugins phase templates and returns spec.plugins of the merged configuration.
-func (p *Plugins) renderTemplates() (map[any]any, bool, error) {
-	if err := p.CreateRootFolder(); err != nil {
-		return nil, false, fmt.Errorf("error creating plugins phase folder: %w", err)
+// CheckRemoved checks and asks about the plugins removed from spec.plugins. The creators call it before the first
+// phase, so a "no" or a failed check leaves the cluster unchanged. It refuses the removal when the run saves the
+// configuration without the plugins phase, or before it: savesEarly says that a run of all the phases does so. It reads
+// the stored configuration also when the preflight found no change: the preflight can continue after a failed read.
+//
+//nolint:revive // clusterExists and savesEarly are facts of the run.
+func (p *Plugins) CheckRemoved(clusterExists bool, phase string, savesEarly bool) error {
+	if !clusterExists || !distribution.HasFeature(p.kfd, distribution.FeaturePlugins) {
+		return nil
 	}
 
+	return p.checkOrphans(phase == cluster.OperationPhasePlugins || (phase == cluster.OperationPhaseAll && !savesEarly))
+}
+
+// renderTemplates renders the plugins phase templates and returns spec.plugins of the merged configuration.
+func (p *Plugins) renderTemplates() (map[any]any, bool, error) {
 	furyctlMerger, err := p.CreateFuryctlMerger(
 		p.paths.DistroPath,
 		p.paths.ConfigPath,
@@ -324,10 +344,10 @@ func (b pluginsBlock) items() []pluginItem {
 }
 
 // removedPlugins returns the items of the stored spec.plugins that the current one lacks. The Secret holds the file as
-// it was applied, so an item is still there when the raw furyctl.yaml or rendered, the spec.plugins this run applies
-// with its {env://} and {file://} values resolved, lists it. The stored configuration is the only record of what
-// furyctl installed: nothing found live in the cluster is deleted.
-func (p *Plugins) removedPlugins(rendered map[any]any) ([]pluginItem, error) {
+// it was applied, so an item is still there when the raw furyctl.yaml or the rendered spec.plugins, with its {env://}
+// and {file://} values resolved, lists it. The stored configuration is the only record of what furyctl installed:
+// nothing found live in the cluster is deleted.
+func (p *Plugins) removedPlugins() ([]pluginItem, error) {
 	stored, err := p.storedPlugins()
 	if err != nil {
 		return nil, err
@@ -342,6 +362,16 @@ func (p *Plugins) removedPlugins(rendered map[any]any) ([]pluginItem, error) {
 
 	if err != nil {
 		return nil, fmt.Errorf("error reading spec.plugins: %w", err)
+	}
+
+	if len(removedItems(stored, current.Spec.Plugins.items())) == 0 {
+		return nil, nil
+	}
+
+	// This also renders prune.sh, which the check runs before the plugins phase.
+	rendered, _, err := p.renderTemplates()
+	if err != nil {
+		return nil, err
 	}
 
 	var applied pluginsBlock
@@ -414,18 +444,18 @@ func removedItems(stored pluginsBlock, current []pluginItem) []pluginItem {
 	return removed
 }
 
-// orphansToPrune warns about the plugins removed from spec.plugins and returns the ones to delete before the
+// checkOrphans warns about the plugins removed from spec.plugins and keeps in p.orphans the ones to delete before the
 // apply: none on a dry run, with --keep-orphan-plugins, or when the distribution has no prune script.
-func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
+func (p *Plugins) checkOrphans(canDelete bool) error {
 	if p.orphansChecked {
-		return nil, nil
+		return nil
 	}
 
 	p.orphansChecked = true
 
-	removed, err := p.removedPlugins(rendered)
+	removed, err := p.removedPlugins()
 	if err != nil || len(removed) == 0 {
-		return nil, err
+		return err
 	}
 
 	list := make([]string, 0, len(removed))
@@ -440,7 +470,7 @@ func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
 		warnList("these plugins were removed from spec.plugins and are kept because of --keep-orphan-plugins "+
 			"and are no longer tracked by furyctl:", list)
 
-		return nil, nil
+		return nil
 	}
 
 	// The rendered prune.sh is not proof: the phase folder is never cleaned, so it survives a downgrade.
@@ -454,13 +484,23 @@ func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
 		warnList("this distribution version cannot delete plugins; furyctl no longer tracks them and will not "+
 			"retry. Delete them with:", commands)
 
-		return nil, nil
+		return nil
+
+	// Also on a dry run, because the apply would stop here.
+	case !canDelete:
+		return fmt.Errorf("%w. Removed plugins:\n%s", errRemovalRefused, strings.Join(list, "\n"))
 
 	case p.dryRun:
 		warnList("these plugins were removed from spec.plugins and would be deleted (dry run, nothing is deleted):",
 			list)
 
-		return nil, nil
+		return nil
+	}
+
+	for _, item := range removed {
+		if _, err := p.shellRunner.Run(p.pruneCommand(item, "--check")...); err != nil {
+			return fmt.Errorf("error checking plugin %s: %w", item.name, err)
+		}
 	}
 
 	warnList("these plugins were removed from spec.plugins and will be deleted from the cluster:", list)
@@ -468,14 +508,16 @@ func (p *Plugins) orphansToPrune(rendered map[any]any) ([]pluginItem, error) {
 	confirmed, err := cluster.AskConfirmationWithMessage(p.force,
 		"\nWARNING: the plugins listed above will be deleted from the cluster.")
 	if err != nil {
-		return nil, fmt.Errorf("error while asking for confirmation: %w", err)
+		return fmt.Errorf("error while asking for confirmation: %w", err)
 	}
 
 	if !confirmed {
-		return nil, errPruneAbortedByUser
+		return errPruneAbortedByUser
 	}
 
-	return removed, nil
+	p.orphans = removed
+
+	return nil
 }
 
 // warnList logs the header and then one warning per line: logrus quotes a message with newlines, so one warning
@@ -488,16 +530,23 @@ func warnList(header string, lines []string) {
 	}
 }
 
-// prune deletes each item with the distribution's prune.sh, arguments passed one by one, never as a shell string.
-func (p *Plugins) prune(items []pluginItem) error {
-	for _, item := range items {
-		args := append([]string{path.Join(p.Path, "scripts", "prune.sh")}, item.pruneArgs()...)
-		if _, err := p.shellRunner.Run(args...); err != nil {
-			return fmt.Errorf("error pruning plugins: %w", err)
+// prune deletes the confirmed plugins. The script checks each one again before it deletes it.
+func (p *Plugins) prune() error {
+	for _, item := range p.orphans {
+		if _, err := p.shellRunner.Run(p.pruneCommand(item)...); err != nil {
+			return fmt.Errorf("error deleting plugin %s: %w", item.name, err)
 		}
 	}
 
+	p.orphans = nil
+
 	return nil
+}
+
+// pruneCommand runs the distribution's prune.sh for one item, arguments passed one by one, never as a shell string. The
+// flags go first: prune.sh does not read them after the plugin.
+func (p *Plugins) pruneCommand(item pluginItem, flags ...string) []string {
+	return slices.Concat([]string{path.Join(p.Path, "scripts", "prune.sh")}, flags, item.pruneArgs())
 }
 
 // pluginsApplied reports whether spec.plugins holds something to apply: a Helm release or a

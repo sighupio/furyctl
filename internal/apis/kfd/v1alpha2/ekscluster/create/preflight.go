@@ -37,8 +37,9 @@ var (
 )
 
 type Status struct {
-	Diffs   r3diff.Changelog
-	Success bool
+	Diffs         r3diff.Changelog
+	Success       bool
+	ClusterExists bool
 }
 
 // PreFlight is a phase tasked with ensuring cluster connectivity
@@ -202,6 +203,8 @@ func (p *PreFlight) Exec(renderedConfig map[string]any) (*Status, error) {
 	if err := kubex.SetConfigEnv(kubeconfig); err != nil {
 		return status, fmt.Errorf("error setting kubeconfig env: %w", err)
 	}
+
+	status.ClusterExists = true
 
 	if p.IsVPNRequired() {
 		if err := p.HandleVPN(); err != nil {

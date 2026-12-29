@@ -209,6 +209,10 @@ func (c *ClusterCreator) Create(startFrom string, _, _ int) error {
 		}
 	}
 
+	if err := pluginsPhase.CheckRemoved(true, c.phase, false); err != nil {
+		return fmt.Errorf("error while checking the removed plugins: %w", err)
+	}
+
 	switch c.phase {
 	case cluster.OperationPhaseDistribution:
 		if len(rdcs) > 0 && len(unsafeReducers) > 0 {

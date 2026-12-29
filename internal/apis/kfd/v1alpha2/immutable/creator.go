@@ -164,6 +164,7 @@ func (*ClusterCreator) GetPhasePath(phase string) (string, error) {
 	return schemaPath, nil
 }
 
+//nolint:gocyclo // One branch for each check and phase of the run.
 func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int) error {
 	statusx.SetPhases(cluster.PhasesToRun(supported.Phases(), c.phase, startFrom)...)
 
@@ -254,7 +255,7 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 	}
 
 	if status.ClusterExists {
-		done, err := c.routeStagedUpgrade(kubernetes, renderedConfig, status.Diffs, startFrom)
+		done, err := c.routeStagedUpgrade(kubernetes, pluginsPhase, renderedConfig, status.Diffs, startFrom)
 		if err != nil {
 			return err
 		}
@@ -329,6 +330,12 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		if err := preupgradePhase.Exec(); err != nil {
 			return fmt.Errorf("error while executing preupgrade phase: %w", err)
 		}
+	}
+
+	// A run that stages workers saves the configuration before the plugins phase, one with --upgrade-node without it.
+	savesEarly := c.upgradeNode != "" || (len(c.stagedWorkerNodes()) > 0 && upgr.IncludesWorkerUpgrade)
+	if err := pluginsPhase.CheckRemoved(status.ClusterExists, c.phase, savesEarly); err != nil {
+		return fmt.Errorf("error while checking the removed plugins: %w", err)
 	}
 
 	// The finalize step reads this. Every case that tracks an upgrade assigns to it.
@@ -488,6 +495,7 @@ func (c *ClusterCreator) newDistributionPhase(
 // host that goes to the phases must find no configuration change, see validateUpgradeNodeChanges.
 func (c *ClusterCreator) routeStagedUpgrade(
 	kubernetes stagedWorkersUpgrader,
+	pluginsPhase *commcreate.Plugins,
 	renderedConfig map[string]any,
 	changes r3diff.Changelog,
 	startFrom string,
@@ -504,6 +512,13 @@ func (c *ClusterCreator) routeStagedUpgrade(
 	action, err := c.stagedUpgradeDecision(upgradeState, changes, startFrom)
 	if err != nil {
 		return false, err
+	}
+
+	// A run that finds staged workers saves the configuration before the plugins phase, or without it.
+	if upgradeState.HasStagedWorkers() {
+		if err := pluginsPhase.CheckRemoved(true, c.phase, true); err != nil {
+			return false, fmt.Errorf("error while checking the removed plugins: %w", err)
+		}
 	}
 
 	if action == stagedUpgradeFinalize {
