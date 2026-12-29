@@ -17,6 +17,10 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 ## Bug fixes 🐞
 
+### All kinds
+
+- [[#846](https://github.com/sighupio/furyctl/pull/846)] The message about a newer furyctl release is now a warning that furyctl prints on stderr after the command ends. Before, it could appear in the middle of a command and break the live output, and it could corrupt output that other programs read, for example `get cluster-info --format json`.
+
 ### Immutable
 
 - [[#838](https://github.com/sighupio/furyctl/pull/838)] `apply` no longer downloads the Flatcar boot files and the sysext packages when every node is installed and no node must boot. Before, the first `apply` after an upgrade downloaded the files of the new Flatcar version (about 1 GB), and each other `apply` needed access to the download URLs to check the files.
