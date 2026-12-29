@@ -19,14 +19,14 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 ### All kinds
 
-- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes the plugins that you removed from `spec.plugins` since the last successful apply. This needs a distribution with `prune.sh` ([distribution#662](https://github.com/sighupio/distribution/pull/662)); with an older one, furyctl only prints the commands to delete them. furyctl lists the plugins and asks for confirmation. A run without a terminal must use `--force migrations`, `--force all` or `--keep-orphan-plugins`. If your pipeline already uses one of these `--force` values, the plugins are deleted without a question. Use `--keep-orphan-plugins` to keep them, as before: furyctl then no longer tracks them. A plugin whose stored name or namespace is a dynamic value, such as `{env://NAME}`, is not deleted: furyctl prints a warning. On the OnPremises and Immutable kinds, a plugin that you remove in the same run as `--upgrade --skip-nodes-upgrade` can stay in the cluster without a warning: remove it in a different run.
-- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` with a `--phase` or `--start-from` that skips the plugins phase now stops when you add or remove the whole `spec.plugins` block. Before, furyctl saved the new configuration without applying it.
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes plugins that have been removed from the furyctl.yaml file after asking confirmation instead of silently leaving them in the cluster. Use `--keep-orphan-plugins` for the old behaviour. Non-interactive runs that remove a plugin must use `--force plugins` or `--keep-orphan-plugins`. This needs an SD version that supports it: with an older one, furyctl only shows how to delete them. See `--help` for more information.
 
 ## Bug fixes 🐞
 
 ### All kinds
 
 - [[#846](https://github.com/sighupio/furyctl/pull/846)] The message about a newer furyctl release is now a warning that furyctl prints on stderr after the command ends. Before, it could appear in the middle of a command and break the live output, and it could corrupt output that other programs read, for example `get cluster-info --format json`.
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` with `--phase` or `--start-from` now stops when you add or remove the whole configuration block of a phase that the run skips. Before, furyctl saved the change without applying it.
 
 ### Immutable
 
