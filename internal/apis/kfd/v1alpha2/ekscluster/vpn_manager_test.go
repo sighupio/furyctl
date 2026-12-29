@@ -64,3 +64,21 @@ func TestVPNManagerWithoutVPN(t *testing.T) {
 	_, _, err := newVPNManager(t, "0", config.KFD{}).Open(t.Context())
 	require.ErrorIs(t, err, ekscluster.ErrVPNNotConfigured)
 }
+
+// Each call of the factory builds a new manager, so building a second one with another configuration
+// leaves the first one as it was.
+func TestVPNManagerFactoryBuildsANewManagerEachTime(t *testing.T) {
+	t.Parallel()
+
+	furyagentKFD := config.KFD{Tools: config.KFDTools{Eks: config.KFDToolsEks{Furyagent: config.KFDTool{Version: "0.4.0"}}}}
+
+	first := newVPNManager(t, "0", config.KFD{})
+	second := newVPNManager(t, "1", furyagentKFD)
+	require.NotSame(t, first, second)
+
+	_, _, err := first.Open(t.Context())
+	require.ErrorIs(t, err, ekscluster.ErrVPNNotConfigured)
+
+	_, _, err = second.Open(t.Context())
+	require.ErrorIs(t, err, ekscluster.ErrVPNUsesFuryagent)
+}

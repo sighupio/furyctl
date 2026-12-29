@@ -92,18 +92,21 @@ func RegisterVPNManagerFactory(apiVersion, kind string, factory VPNManagerFactor
 	vpnManagerFactories[lcAPIVersion][lcKind] = factory
 }
 
-func NewVPNManagerFactory[T VPNManager, S any](cc T) VPNManagerFactory {
+// NewVPNManagerFactory returns a factory that builds a new manager with newManager at each call, so that
+// a manager never changes because another one was built after it.
+func NewVPNManagerFactory[T VPNManager, S any](newManager func() T) VPNManagerFactory {
 	return func(configPath string, props []VPNManagerProperty) (VPNManager, error) {
 		furyctlConf, err := yamlx.FromFileV3[S](configPath)
 		if err != nil {
 			return nil, err
 		}
 
-		cc.SetProperty(VPNManagerPropertyConfigPath, configPath)
-		cc.SetProperty(VPNManagerPropertyFuryctlConf, furyctlConf)
-		cc.SetProperties(props)
+		manager := newManager()
+		manager.SetProperty(VPNManagerPropertyConfigPath, configPath)
+		manager.SetProperty(VPNManagerPropertyFuryctlConf, furyctlConf)
+		manager.SetProperties(props)
 
-		return cc, nil
+		return manager, nil
 	}
 }
 

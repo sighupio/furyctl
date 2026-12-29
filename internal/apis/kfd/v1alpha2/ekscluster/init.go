@@ -33,7 +33,9 @@ func init() {
 	cluster.RegisterVPNManagerFactory(
 		distribution.APIVersionV1Alpha2,
 		distribution.EKSClusterKind,
-		cluster.NewVPNManagerFactory[*VPNManager, private.EksclusterKfdV1Alpha2](&VPNManager{}),
+		cluster.NewVPNManagerFactory[*VPNManager, private.EksclusterKfdV1Alpha2](func() *VPNManager {
+			return &VPNManager{}
+		}),
 	)
 
 	cluster.RegisterRenewerFactory(

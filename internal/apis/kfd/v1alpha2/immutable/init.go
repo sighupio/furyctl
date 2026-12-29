@@ -40,7 +40,9 @@ func init() {
 		distribution.APIVersionV1Alpha2,
 		distribution.ImmutableKind,
 		cluster.NewVPNManagerFactory[*cluster.UnsupportedVPNManager, public.ImmutableKfdV1Alpha2](
-			&cluster.UnsupportedVPNManager{Kind: distribution.ImmutableKind},
+			func() *cluster.UnsupportedVPNManager {
+				return &cluster.UnsupportedVPNManager{Kind: distribution.ImmutableKind}
+			},
 		),
 	)
 }
