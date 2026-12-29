@@ -33,6 +33,9 @@ var (
 	errPruneAbortedByUser = errors.New("operation aborted by user")
 	errRemovalRefused     = errors.New("an apply with these flags would save the configuration without deleting the " +
 		"plugins removed from furyctl.yaml: put them back and remove them in a later apply, or use --keep-orphan-plugins")
+	errRemovedDynamic = errors.New("furyctl cannot delete a plugin whose stored name or namespace is a dynamic value, " +
+		"because it does not know the value of the last apply: delete it by hand if it is not used, and use " +
+		"--keep-orphan-plugins")
 )
 
 type Plugins struct {
@@ -287,6 +290,11 @@ func (i pluginItem) String() string {
 	return fmt.Sprintf("%s (helm, namespace %s)", i.name, i.namespace)
 }
 
+// isDynamic reports whether the name or the namespace is an {env://} or {file://} reference.
+func (i pluginItem) isDynamic() bool {
+	return strings.Contains(i.name+i.namespace, "://")
+}
+
 // manualDelete tells how to delete the plugin by hand. A distribution without kapp applies the kustomize plugins with
 // kubectl, so there no command knows their resources.
 func (i pluginItem) manualDelete(kfd config.KFD) string {
@@ -392,21 +400,7 @@ func (p *Plugins) removedPlugins() ([]pluginItem, error) {
 		return nil, fmt.Errorf("error reading the rendered spec.plugins: %w", err)
 	}
 
-	return withoutDynamic(removedItems(stored, append(current.Spec.Plugins.items(), applied.items()...))), nil
-}
-
-// withoutDynamic drops the items whose stored name or namespace is an {env://} or {file://} reference, with a
-// warning: the value it had when it was applied is not known.
-func withoutDynamic(items []pluginItem) []pluginItem {
-	return slices.DeleteFunc(items, func(item pluginItem) bool {
-		dynamic := strings.Contains(item.name+item.namespace, "://")
-		if dynamic {
-			logrus.Warnf("this plugin was removed from spec.plugins and is not deleted, because its name or namespace "+
-				"was a dynamic value; delete it by hand if it is not used: %s", item)
-		}
-
-		return dynamic
-	})
+	return removedItems(stored, append(current.Spec.Plugins.items(), applied.items()...)), nil
 }
 
 // storedPlugins reads spec.plugins of the configuration stored by the last apply. When the read fails, the run stops
@@ -495,6 +489,9 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 	// Also on a dry run, because the apply would stop here.
 	case !canDelete:
 		return fmt.Errorf("%w. Removed plugins:\n%s", errRemovalRefused, strings.Join(list, "\n"))
+
+	case slices.ContainsFunc(removed, pluginItem.isDynamic):
+		return fmt.Errorf("%w. Removed plugins:\n%s", errRemovedDynamic, strings.Join(list, "\n"))
 
 	case p.dryRun:
 		warnList("These plugins were removed from furyctl.yaml and would be deleted from the cluster (dry-run mode):", list)
