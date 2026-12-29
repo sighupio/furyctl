@@ -411,7 +411,7 @@ func TestInitServerPKIConcurrentServerRepair(t *testing.T) {
 
 	for _, err := range errs {
 		require.ErrorIs(t, err, vpnpki.ErrInconsistentPKI)
-		assert.Contains(t, err.Error(), "furyctl renew vpn-server-certificate")
+		assert.Contains(t, err.Error(), "furyctl renew vpn-server-certificate with the same --bucket and --region")
 	}
 
 	assert.Equal(t, before, snapshot(t, s))

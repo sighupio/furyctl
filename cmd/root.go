@@ -169,7 +169,8 @@ furyctl is a command line interface tool to manage the full lifecycle of SIGHUP 
 				}
 
 				// The first load ran before the change of directory, so it did not read the furyctl.yaml of --workdir.
-				if viper.GetString("workdir") != "" {
+				// A VPN command on a bucket skips this one too.
+				if viper.GetString("workdir") != "" && !vpn.Standalone(cmd) {
 					if err := flags.LoadAndMergeGlobalFlagsFromArgs(); err != nil {
 						logrus.Fatalf("%v", err)
 					}

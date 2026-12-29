@@ -547,8 +547,8 @@ func (m *Manager) awaitServerCert(ctx context.Context, caCert, caKey []byte, dea
 
 		if over {
 			return false, fmt.Errorf("%w, %s and %s are not a pair of the CA and no other furyctl completed them "+
-				"in time. furyctl renew vpn-server-certificate issues a new pair", ErrInconsistentPKI, KeyServerCert,
-				KeyServerKey)
+				"in time. furyctl renew vpn-server-certificate with the same --bucket and --region issues a new pair",
+				ErrInconsistentPKI, KeyServerCert, KeyServerKey)
 		}
 	}
 }

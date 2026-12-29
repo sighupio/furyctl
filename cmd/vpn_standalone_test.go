@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -27,8 +28,9 @@ import (
 
 const (
 	// FakeAWS is an aws CLI that serves the s3api calls of the VPN PKI from $FAKE_S3/<bucket>/<key>. It
-	// refuses a region other than $FAKE_REGION, honours --if-none-match as S3 does, and reports itself
-	// as $FAKE_AWS_VERSION.
+	// needs --region and writes it to $FAKE_S3/regions, honours --if-none-match as S3 does, and reports
+	// itself as $FAKE_AWS_VERSION. Like the real one it accepts a region that is not the one of the
+	// bucket, since the AWS CLI follows the redirect of S3.
 	fakeAWS = `#!/usr/bin/env bash
 set -euo pipefail
 if [ "${1:-}" = --version ]; then echo "aws-cli/${FAKE_AWS_VERSION} Python/3.13.5 Linux/6.8.0"; exit 0; fi
@@ -48,9 +50,8 @@ while [ $# -gt 0 ]; do
     *) out="$1"; shift ;;
   esac
 done
-if [ "$region" != "$FAKE_REGION" ]; then
-  echo "An error occurred (PermanentRedirect): the bucket is in $FAKE_REGION, not '$region'" >&2; exit 254
-fi
+[ -n "$region" ] || { echo "fake aws: no --region" >&2; exit 2; }
+echo "$region" >> "$FAKE_S3/regions"
 d="$FAKE_S3/$bucket"
 mkdir -p "$d"
 case "$sub" in
@@ -143,7 +144,6 @@ func fakeAWSEnv(t *testing.T) string {
 
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_S3", s3)
-	t.Setenv("FAKE_REGION", "eu-west-1")
 	t.Setenv("FAKE_AWS_VERSION", "2.27.43")
 
 	return s3
@@ -187,9 +187,21 @@ func TestVPNCommandsOnABucket(t *testing.T) {
 	err = runFuryctl(t, "", with([]string{"delete", "vpn-client", "alice", "--force"}, onBucket)...)
 	require.ErrorIs(t, err, vpn.ErrNoPKI)
 
-	// A wrong region reaches the bucket and fails, it is not replaced by a default.
+	// The region given reaches every call of the AWS CLI, and neither the environment nor a default
+	// replaces it. The AWS CLI follows the redirect of S3 when it is not the region of the bucket.
+	t.Setenv("AWS_REGION", "eu-south-1")
+	t.Setenv("AWS_DEFAULT_REGION", "eu-south-1")
+	require.NoError(t, os.Remove(filepath.Join(s3, "regions")))
+
 	err = runFuryctl(t, "", "get", "vpn-clients", "--bucket", "vpn-bucket", "--region", "us-east-1")
-	require.ErrorContains(t, err, "PermanentRedirect")
+	require.ErrorIs(t, err, vpn.ErrNoPKI)
+
+	regions := strings.Fields(string(readFile(t, filepath.Join(s3, "regions"))))
+	require.NotEmpty(t, regions)
+
+	for _, r := range regions {
+		require.Equal(t, "us-east-1", r)
+	}
 
 	// An AWS CLI without conditional writes never creates the PKI.
 	t.Setenv("FAKE_AWS_VERSION", "2.17.33")
@@ -227,6 +239,13 @@ func TestVPNCommandsOnABucket(t *testing.T) {
 	t.Setenv("FURYCTL_SERVER", "not:valid")
 	t.Setenv("FAKE_AWS_VERSION", "2.8.12")
 	require.NoError(t, runFuryctl(t, "", with([]string{"get", "vpn-clients", "--format", "json"}, onBucket)...))
+
+	// Nor does the furyctl.yaml of --workdir, whose invalid sources would end furyctl.
+	other := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(other, "furyctl.yaml"),
+		[]byte(strings.Replace(otherClusterConfig, "  global:\n", "  global:\n    sources: not-valid\n", 1)), 0o600))
+	require.NoError(t, runFuryctl(t, "", with([]string{"get", "vpn-clients", "--workdir", other}, onBucket)...))
+	t.Chdir(work)
 
 	// The force flag of the other cluster's furyctl.yaml does not skip the confirmation.
 	require.NoError(t, runFuryctl(t, "no\n", with([]string{"delete", "vpn-client", "alice"}, onBucket)...))
