@@ -55,8 +55,7 @@ type Plugins struct {
 	force          bool
 	// The removed plugins to delete, already checked and confirmed.
 	orphans []pluginItem
-	// Set by the first check: --post-apply-phases runs the phase again before the configuration
-	// is stored, and that run must not ask or delete again.
+	// Set by the first check: a run that finds staged workers calls CheckRemoved twice.
 	orphansChecked bool
 }
 
@@ -114,11 +113,6 @@ func (p *Plugins) Exec() error {
 
 	if err := p.CreateRootFolder(); err != nil {
 		return fmt.Errorf("error creating plugins phase folder: %w", err)
-	}
-
-	// CheckRemoved did this already, unless the cluster did not exist yet.
-	if err := p.checkOrphans(true); err != nil {
-		return err
 	}
 
 	specPlugins, hasPlugins, err := p.renderTemplates()
