@@ -23,7 +23,7 @@ import (
 
 var (
 	// ErrConfigNotFound means the furyctl-config Secret does not exist in the cluster, as before a first install.
-	ErrConfigNotFound          = errors.New("furyctl configuration not found in the cluster")
+	ErrConfigNotFound          = errors.New("furyctl configuration state not found in the cluster")
 	errSecretDataNotFound      = errors.New("secret data not found")
 	errSecretConfigKeyNotFound = errors.New("secret config key not found")
 )
@@ -142,7 +142,8 @@ func (s *Store) getBaseConfig(key string) ([]byte, error) {
 		return nil, fmt.Errorf("error while getting current cluster config: %w", err)
 	}
 
-	if strings.TrimSpace(out) == "" {
+	// The output also holds the warnings of kubectl, so it is not always empty when the Secret does not exist.
+	if !strings.Contains(out, "kind: Secret") {
 		return nil, ErrConfigNotFound
 	}
 
