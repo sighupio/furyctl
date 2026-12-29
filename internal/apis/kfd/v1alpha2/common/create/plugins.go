@@ -132,7 +132,7 @@ func (p *Plugins) Exec() error {
 	p.applied = pluginsApplied(specPlugins)
 
 	if p.dryRun {
-		logrus.Info("Plugins installed successfully (dry-run mode)")
+		logrus.Info("Plugins applied successfully (dry-run mode)")
 
 		return nil
 	}
@@ -147,7 +147,7 @@ func (p *Plugins) Exec() error {
 		return err
 	}
 
-	logrus.Info("Plugins installed successfully")
+	logrus.Info("Plugins applied successfully")
 
 	return nil
 }
@@ -281,18 +281,25 @@ type pluginItem struct {
 
 func (i pluginItem) String() string {
 	if i.kind == "kustomize" {
-		return fmt.Sprintf("- kustomize plugin %s: kapp app kfd-plugin-%s in kube-system", i.name, i.name)
+		return i.name + " (kustomize)"
 	}
 
-	return fmt.Sprintf("- helm release %s/%s", i.namespace, i.name)
+	return fmt.Sprintf("%s (helm, namespace %s)", i.name, i.namespace)
 }
 
-func (i pluginItem) manualDelete() string {
-	if i.kind == "kustomize" {
-		return fmt.Sprintf("kapp delete -a kfd-plugin-%s -n kube-system", i.name)
-	}
+// manualDelete tells how to delete the plugin by hand. A distribution without kapp applies the kustomize plugins with
+// kubectl, so there no command knows their resources.
+func (i pluginItem) manualDelete(kfd config.KFD) string {
+	switch {
+	case i.kind == "helm":
+		return fmt.Sprintf("helm uninstall -n %s %s", i.namespace, i.name)
 
-	return fmt.Sprintf("helm uninstall %s -n %s", i.name, i.namespace)
+	case distribution.HasFeature(kfd, distribution.FeatureKappSupport):
+		return "kapp delete -n kube-system -a kfd-plugin-" + i.name
+
+	default:
+		return i.String() + ": delete its resources with kubectl"
+	}
 }
 
 func (i pluginItem) pruneArgs() []string {
@@ -462,13 +469,13 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 	commands := make([]string, 0, len(removed))
 
 	for _, item := range removed {
-		list = append(list, item.String())
-		commands = append(commands, item.manualDelete())
+		list = append(list, "  - "+item.String())
+		commands = append(commands, "  "+item.manualDelete(p.kfd))
 	}
 
 	if p.keepOrphans {
-		warnList("these plugins were removed from spec.plugins and are kept because of --keep-orphan-plugins "+
-			"and are no longer tracked by furyctl:", list)
+		warnList("--keep-orphan-plugins keeps these plugins in the cluster. After a successful apply, furyctl no longer "+
+			"tracks them:", list)
 
 		return nil
 	}
@@ -480,9 +487,8 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 
 	switch {
 	case !hasPruneScript:
-		warnList("these plugins were removed from spec.plugins:", list)
-		warnList("this distribution version cannot delete plugins; furyctl no longer tracks them and will not "+
-			"retry. Delete them with:", commands)
+		warnList("This distribution version cannot delete the plugins removed from furyctl.yaml. Delete them manually:",
+			commands)
 
 		return nil
 
@@ -491,8 +497,7 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		return fmt.Errorf("%w. Removed plugins:\n%s", errRemovalRefused, strings.Join(list, "\n"))
 
 	case p.dryRun:
-		warnList("these plugins were removed from spec.plugins and would be deleted (dry run, nothing is deleted):",
-			list)
+		warnList("These plugins were removed from furyctl.yaml and would be deleted from the cluster (dry-run mode):", list)
 
 		return nil
 	}
@@ -503,7 +508,7 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		// The script lists the volumes that the delete takes with the plugin, one for each line.
 		volumes, err := p.shellRunner.Stdout(p.pruneCommand(item, "--check")...)
 		if err != nil {
-			return fmt.Errorf("error checking plugin %s: %w", item.name, err)
+			return fmt.Errorf("error checking plugin %s: %w", item, err)
 		}
 
 		deleted = append(deleted, list[i])
@@ -513,10 +518,14 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		}
 	}
 
-	warnList("these plugins were removed from spec.plugins and will be deleted from the cluster:", deleted)
+	// The question does not appear with --force.
+	if p.force {
+		warnList("These plugins were removed from furyctl.yaml and will be deleted from the cluster:", deleted)
+	}
 
 	confirmed, err := cluster.AskConfirmationWithMessage(p.force,
-		"\nWARNING: the plugins listed above will be deleted from the cluster.")
+		"\nWARNING: these plugins were removed from furyctl.yaml and will be deleted from the cluster:\n"+
+			strings.Join(deleted, "\n"))
 	if err != nil {
 		return fmt.Errorf("error while asking for confirmation: %w", err)
 	}
@@ -543,8 +552,10 @@ func warnList(header string, lines []string) {
 // prune deletes the confirmed plugins. The script checks each one again before it deletes it.
 func (p *Plugins) prune() error {
 	for _, item := range p.orphans {
+		logrus.Infof("Deleting plugin %s...", item)
+
 		if _, err := p.shellRunner.Run(p.pruneCommand(item)...); err != nil {
-			return fmt.Errorf("error deleting plugin %s: %w", item.name, err)
+			return fmt.Errorf("error deleting plugin %s: %w", item, err)
 		}
 	}
 
