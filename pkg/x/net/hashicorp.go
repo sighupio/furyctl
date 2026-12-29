@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -120,7 +122,7 @@ func (g *GoGetterClient) DownloadWithMode(
 			return client.Get()
 		})
 		if err == nil {
-			return nil
+			return removeGitDir(dst)
 		}
 
 		if isOCI {
@@ -131,6 +133,21 @@ func (g *GoGetterClient) DownloadWithMode(
 	}
 
 	return ErrDownloadOptionsExhausted
+}
+
+// removeGitDir removes the .git folder of a download. Its config file has the URL of the clone with the credentials,
+// and the download goes to the cache, to vendor and to the air-gapped bundle.
+func removeGitDir(dst string) error {
+	// Not Stat: a link can point to the repository of the user.
+	if fi, err := os.Lstat(dst); err != nil || !fi.IsDir() {
+		return nil //nolint:nilerr // A file has no .git folder.
+	}
+
+	if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
+		return fmt.Errorf("error removing .git subfolder: %w", err)
+	}
+
+	return nil
 }
 
 // probeContentLength HEADs a download to learn its size, for when the GET response has no

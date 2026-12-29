@@ -319,11 +319,11 @@ func (d *Downloader) applyCustomCompatibilityPatches(kfdManifest config.KFD, dst
 	osx.RegisterTempDir(tmpDir)
 
 	if err := d.client.ClearItem(d.customDistroPatchesPath); err != nil {
-		return fmt.Errorf("%w '%s': %w", ErrCannotDownloadDistribution, d.customDistroPatchesPath, err)
+		return fmt.Errorf("%w '%s': %w", ErrCannotDownloadDistribution, netx.Redact(d.customDistroPatchesPath), err)
 	}
 
 	if err := d.client.Download(d.customDistroPatchesPath, tmpDir); err != nil {
-		return fmt.Errorf("%w '%s': %w", ErrDownloadingFolder, d.customDistroPatchesPath, err)
+		return fmt.Errorf("%w '%s': %w", ErrDownloadingFolder, netx.Redact(d.customDistroPatchesPath), err)
 	}
 
 	patchesPath := path.Join(tmpDir, strings.ToLower(kfdManifest.Version))
@@ -333,7 +333,7 @@ func (d *Downloader) applyCustomCompatibilityPatches(kfdManifest config.KFD, dst
 		if os.IsNotExist(err) {
 			logrus.Warnf("Cannot find a custom distribution patches directory for version %s in %s, skipping...",
 				kfdManifest.Version,
-				d.customDistroPatchesPath,
+				netx.Redact(d.customDistroPatchesPath),
 			)
 
 			return nil

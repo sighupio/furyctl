@@ -197,7 +197,8 @@ func moduleDirectSource(name, version string) (string, func(error) error, bool) 
 	return src, dist.OCIError, ok
 }
 
-// removeGitDir removes the .git folder of a download, which the vendor folder and the air-gapped bundle do not need.
+// removeGitDir removes the .git folder that comes from a cache entry of an older furyctl. The client removes it from
+// a new download.
 func removeGitDir(dst string) error {
 	if err := os.RemoveAll(filepath.Join(dst, ".git")); err != nil {
 		return fmt.Errorf("error removing .git subfolder: %w", err)

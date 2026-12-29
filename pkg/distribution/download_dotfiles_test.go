@@ -31,7 +31,7 @@ func TestDoDownloadSkipsTopDotFilesOfLocalDistribution(t *testing.T) {
 		"templates/distribution/a.yaml.tpl":     []byte("a"),
 		"templates/distribution/.gitignore.tpl": []byte("**"),
 		".git/HEAD":                             []byte("ref: refs/heads/main"),
-		".claude/worktrees/w/kfd.yaml":          kfd,
+		".example/kfd.yaml":                     kfd,
 	} {
 		path := filepath.Join(distro, name)
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -51,11 +51,11 @@ func TestDoDownloadSkipsTopDotFilesOfLocalDistribution(t *testing.T) {
 	require.FileExists(t, filepath.Join(res.RepoPath, "templates", "distribution", ".gitignore.tpl"),
 		"furyctl copies a dot file below the top")
 	require.NoDirExists(t, filepath.Join(res.RepoPath, ".git"))
-	require.NoDirExists(t, filepath.Join(res.RepoPath, ".claude"))
+	require.NoDirExists(t, filepath.Join(res.RepoPath, ".example"))
 
 	// The commands share the client with the other downloads, for example the dependencies. The
 	// client must still copy the dot files.
 	dst := filepath.Join(t.TempDir(), "copy")
 	require.NoError(t, client.Download(distro, dst))
-	require.DirExists(t, filepath.Join(dst, ".git"))
+	require.DirExists(t, filepath.Join(dst, ".example"))
 }
