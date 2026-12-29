@@ -34,14 +34,14 @@ func NewVPNClientCmd() *cobra.Command {
 			"the previous profile stops working within 5 minutes.\n\n" +
 			"The profile holds the client private key, so keep it private. " +
 			"Requires a distribution where furyctl manages the VPN (without furyagent).\n\n" +
-			"For a cluster made with the installer-eks modules without furyctl, give --bucket, --region and " +
-			"--server instead. The first profile then creates the VPN PKI in the bucket, which needs AWS CLI " +
+			"For a cluster made with the installer-eks modules without SD, where furyctl only manages the VPN " +
+			"and its certificates, give --bucket, --region and --server instead. The first profile then creates the VPN PKI in the bucket, which needs AWS CLI " +
 			"2.17.34 or later.",
 		Example: `  furyctl create vpn-client alice                              Write the profile of alice to ./alice.ovpn
   furyctl create vpn-client alice --output ~/vpn/alice.ovpn    Write the profile to another file
   furyctl create vpn-client alice --config mycluster.yaml      Use a custom configuration file
   furyctl create vpn-client alice --bucket <vpn_bucket_name> --region eu-west-1 --server <vpn_ip>
-                                                               Without furyctl.yaml, for the installer-eks modules
+                                                               For the installer-eks modules without SD
 `,
 		Args:   vpn.ClientNameArg,
 		PreRun: vpn.PreRun("create"),
@@ -77,7 +77,7 @@ func NewVPNClientCmd() *cobra.Command {
 					return err
 				}
 
-				// The clusters that furyctl manages get their PKI from furyctl apply. Without furyctl the vpn
+				// The clusters that furyctl manages get their PKI from furyctl apply. Without SD the vpn
 				// module created it with furyagent up to installer-eks v3, so the first profile creates it
 				// here, safely when several profiles are created at the same time.
 				created, err := manager.InitServerPKI(cmd.Context(), vpnpki.InitWait)

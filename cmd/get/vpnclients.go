@@ -36,7 +36,8 @@ func NewVPNClientsCmd() *cobra.Command {
 		Long: "List the VPN clients with the expiry and revocation of their certificates, " +
 			"and the expiry of the VPN server certificate.\n\n" +
 			"Requires a distribution where furyctl manages the VPN (without furyagent). For a cluster made with " +
-			"the installer-eks modules without furyctl, give --bucket and --region instead.",
+			"the installer-eks modules without SD, where furyctl only manages the VPN and its certificates, give " +
+			"--bucket and --region instead.",
 		Example: `  furyctl get vpn-clients                            List the VPN clients in a table
   furyctl get vpn-clients --format json              List the VPN clients in JSON
   furyctl get vpn-clients --config mycluster.yaml    Use a custom configuration file

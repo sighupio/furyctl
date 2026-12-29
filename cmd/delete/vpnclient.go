@@ -22,7 +22,8 @@ func NewVPNClientCmd() *cobra.Command {
 		Long: "Revoke the certificate of the VPN client <name>, so that its profile stops working. " +
 			"The VPN instances apply the new revocation list within 5 minutes.\n\n" +
 			"Requires a distribution where furyctl manages the VPN (without furyagent). For a cluster made with " +
-			"the installer-eks modules without furyctl, give --bucket and --region instead.",
+			"the installer-eks modules without SD, where furyctl only manages the VPN and its certificates, give " +
+			"--bucket and --region instead.",
 		Example: `  furyctl delete vpn-client alice                            Revoke the VPN client alice
   furyctl delete vpn-client alice --force                    Revoke it without asking for confirmation
   furyctl delete vpn-client alice --config mycluster.yaml    Use a custom configuration file

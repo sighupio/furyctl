@@ -89,7 +89,7 @@ func (m *Manager) EnsureServerPKI(ctx context.Context) (bool, error) {
 }
 
 // InitServerPKI is EnsureServerPKI for a store that several runs of furyctl may initialise at the
-// same time, as the bucket of a cluster made with the installer-eks modules without furyctl. It
+// same time, as the bucket of a cluster made with the installer-eks modules without SD. It
 // writes every missing object with [Store.Create], so that of two runs only the one that creates
 // ca.key creates the CA, and the other one uses it.
 //

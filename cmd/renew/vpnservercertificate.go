@@ -27,7 +27,8 @@ func NewVPNServerCertificateCmd() *cobra.Command {
 			"The VPN instances install it within 5 minutes and restart OpenVPN, and the connected clients " +
 			"reconnect on their own.\n\n" +
 			"Requires a distribution where furyctl manages the VPN (without furyagent). For a cluster made with " +
-			"the installer-eks modules without furyctl, give --bucket and --region instead. There it also " +
+			"the installer-eks modules without SD, where furyctl only manages the VPN and its certificates, give " +
+			"--bucket and --region instead. There it also " +
 			"issues a new pair when the certificate is missing, as an interrupted first run leaves it.",
 		Example: `  furyctl renew vpn-server-certificate                            Renew the certificate of the VPN server
   furyctl renew vpn-server-certificate --force                    Renew it without asking for confirmation

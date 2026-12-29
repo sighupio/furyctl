@@ -69,7 +69,7 @@ func PreRun(group string) func(cmd *cobra.Command, _ []string) {
 }
 
 // AddCommonFlags adds the flags every VPN command has, the same as the other cluster commands, and
-// --bucket with --region for a cluster made without furyctl.
+// --bucket with --region for a cluster made with the installer-eks modules without SD.
 func AddCommonFlags(cmd *cobra.Command) {
 	if cmd.Annotations == nil {
 		cmd.Annotations = map[string]string{}
@@ -118,7 +118,7 @@ func AddCommonFlags(cmd *cobra.Command) {
 	cmd.Flags().String(
 		"bucket",
 		"",
-		"VPN bucket of a cluster made with the installer-eks modules without furyctl, the vpn_bucket_name "+
+		"VPN bucket of a cluster made with the installer-eks modules without SD, the vpn_bucket_name "+
 			"output of the vpn module. With it furyctl reads no furyctl.yaml",
 	)
 
