@@ -17,8 +17,12 @@ import (
 	"sync"
 )
 
-// ErrNotFound is returned by a [Store] when the requested object does not exist.
-var ErrNotFound = errors.New("object not found")
+var (
+	// ErrNotFound is returned by a [Store] when the requested object does not exist.
+	ErrNotFound = errors.New("object not found")
+	// ErrExists is returned by [Store.Create] when the object already exists.
+	ErrExists = errors.New("object already exists")
+)
 
 // Store is where the PKI lives. Keys are object keys such as "pki/vpn/ca.crt".
 type Store interface {
@@ -26,6 +30,9 @@ type Store interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 	// Put writes data to key, overwriting it if it exists.
 	Put(ctx context.Context, key string, data []byte) error
+	// Create writes data to key only when key does not exist, in one atomic step, so that of two runs
+	// creating the same object exactly one succeeds. Otherwise it returns an error wrapping [ErrExists].
+	Create(ctx context.Context, key string, data []byte) error
 	// Exists tells whether key exists.
 	Exists(ctx context.Context, key string) (bool, error)
 	// List returns the full keys that start with prefix, at any depth.
@@ -62,6 +69,20 @@ func (m *MemStore) Get(_ context.Context, key string) ([]byte, error) {
 func (m *MemStore) Put(_ context.Context, key string, data []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	m.objects[key] = append([]byte(nil), data...)
+
+	return nil
+}
+
+// Create implements [Store].
+func (m *MemStore) Create(_ context.Context, key string, data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, ok := m.objects[key]; ok {
+		return fmt.Errorf("%s: %w", key, ErrExists)
+	}
 
 	m.objects[key] = append([]byte(nil), data...)
 

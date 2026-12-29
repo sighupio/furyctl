@@ -35,10 +35,13 @@ func NewVPNClientsCmd() *cobra.Command {
 		Short: "List the VPN clients of an EKSCluster",
 		Long: "List the VPN clients with the expiry and revocation of their certificates, " +
 			"and the expiry of the VPN server certificate.\n\n" +
-			"Requires a distribution where furyctl manages the VPN (without furyagent).",
+			"Requires a distribution where furyctl manages the VPN (without furyagent). For a cluster made with " +
+			"the installer-eks modules without furyctl, give --bucket and --region instead.",
 		Example: `  furyctl get vpn-clients                            List the VPN clients in a table
   furyctl get vpn-clients --format json              List the VPN clients in JSON
   furyctl get vpn-clients --config mycluster.yaml    Use a custom configuration file
+  furyctl get vpn-clients --bucket <vpn_bucket_name> --region eu-west-1
+                                                     Use the output of the installer-eks vpn module
 `,
 		Args:   cobra.NoArgs,
 		PreRun: vpn.PreRun("get"),
@@ -53,7 +56,7 @@ func NewVPNClientsCmd() *cobra.Command {
 				QuietLogForJSON(format)
 			}
 
-			manager, _, err := vpn.Manager("")
+			manager, _, err := vpn.Manager(cmd, "")
 			if err != nil {
 				return err //nolint:wrapcheck // already explained.
 			}

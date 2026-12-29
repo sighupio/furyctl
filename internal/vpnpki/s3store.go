@@ -19,7 +19,13 @@ import (
 // AWSCLI is the part of furyctl's AWS CLI runner (internal/tool/awscli) that S3Store uses.
 type AWSCLI interface {
 	S3Api(sensitive bool, params ...string) (string, error)
+	// S3ApiProbe runs a command whose failure can be an expected answer, without saving its output.
+	S3ApiProbe(params ...string) (string, error)
 }
+
+// createAttempts is how many times Create sends a conditional write that S3 refuses with 409
+// ConditionalRequestConflict, which AWS documents as a conflict with another write to retry.
+const createAttempts = 3
 
 // s3Object and s3List are the part of the list-objects-v2 output that S3Store reads.
 type s3Object struct {
@@ -65,7 +71,7 @@ func (s *S3Store) Get(ctx context.Context, key string) ([]byte, error) {
 	err = withTempDir(func(dir string) error {
 		path := filepath.Join(dir, "object")
 
-		if _, err := s.s3api("get-object", "--bucket", s.bucket, "--key", key, path); err != nil {
+		if _, err := s.s3api(false, "get-object", "--bucket", s.bucket, "--key", key, path); err != nil {
 			return fmt.Errorf("error while downloading s3://%s/%s: %w", s.bucket, key, err)
 		}
 
@@ -87,18 +93,39 @@ func (s *S3Store) Get(ctx context.Context, key string) ([]byte, error) {
 
 // Put implements [Store].
 func (s *S3Store) Put(_ context.Context, key string, data []byte) error {
-	return withTempDir(func(dir string) error {
-		path := filepath.Join(dir, "object")
-
-		if err := os.WriteFile(path, data, iox.FullRWPermAccess); err != nil {
-			return fmt.Errorf("error while preparing s3://%s/%s: %w", s.bucket, key, err)
-		}
-
-		if _, err := s.s3api("put-object", "--bucket", s.bucket, "--key", key, "--body", path); err != nil {
+	return s.withBody(key, data, func(path string) error {
+		if _, err := s.s3api(false, "put-object", "--bucket", s.bucket, "--key", key, "--body", path); err != nil {
 			return fmt.Errorf("error while uploading s3://%s/%s: %w", s.bucket, key, err)
 		}
 
 		return nil
+	})
+}
+
+// Create implements [Store] with a conditional write, put-object --if-none-match '*', which S3 refuses
+// with 412 PreconditionFailed when the object exists. It needs AWS CLI 2.17.34 or later, and an older one
+// fails with an error instead of writing without the condition.
+func (s *S3Store) Create(_ context.Context, key string, data []byte) error {
+	return s.withBody(key, data, func(path string) error {
+		var err error
+
+		for range createAttempts {
+			_, err = s.s3api(true, "put-object", "--bucket", s.bucket, "--key", key, "--body", path,
+				"--if-none-match", "*")
+
+			switch {
+			case err == nil:
+				return nil
+
+			case strings.Contains(err.Error(), "(PreconditionFailed)"):
+				return fmt.Errorf("%w: s3://%s/%s", ErrExists, s.bucket, key)
+
+			case !strings.Contains(err.Error(), "(ConditionalRequestConflict)"):
+				return fmt.Errorf("error while creating s3://%s/%s: %w", s.bucket, key, err)
+			}
+		}
+
+		return fmt.Errorf("error while creating s3://%s/%s: %w", s.bucket, key, err)
 	})
 }
 
@@ -114,7 +141,7 @@ func (s *S3Store) Exists(ctx context.Context, key string) (bool, error) {
 
 // List implements [Store]. The AWS CLI follows the pagination by itself.
 func (s *S3Store) List(_ context.Context, prefix string) ([]string, error) {
-	out, err := s.s3api("list-objects-v2", "--bucket", s.bucket, "--prefix", prefix, "--output", "json")
+	out, err := s.s3api(false, "list-objects-v2", "--bucket", s.bucket, "--prefix", prefix, "--output", "json")
 	if err != nil {
 		return nil, fmt.Errorf("error while listing s3://%s/%s: %w", s.bucket, prefix, err)
 	}
@@ -151,29 +178,56 @@ func (s *S3Store) Move(ctx context.Context, from, to string) error {
 		return fmt.Errorf("%w: s3://%s/%s", ErrNotFound, s.bucket, from)
 	}
 
-	if _, err := s.s3api("copy-object", "--bucket", s.bucket, "--copy-source", s.bucket+"/"+from,
+	if _, err := s.s3api(false, "copy-object", "--bucket", s.bucket, "--copy-source", s.bucket+"/"+from,
 		"--key", to); err != nil {
 		return fmt.Errorf("error while copying s3://%s/%s to %s: %w", s.bucket, from, to, err)
 	}
 
-	if _, err := s.s3api("delete-object", "--bucket", s.bucket, "--key", from); err != nil {
+	if _, err := s.s3api(false, "delete-object", "--bucket", s.bucket, "--key", from); err != nil {
 		return fmt.Errorf("error while deleting s3://%s/%s: %w", s.bucket, from, err)
 	}
 
 	return nil
 }
 
-func (s *S3Store) s3api(params ...string) (string, error) {
+// s3api runs an s3api command in the region of the bucket. A probe is a command whose failure can be
+// an expected answer, which saves no output file.
+//
+//nolint:revive // probe only picks the method of the runner, the rest is the same.
+func (s *S3Store) s3api(probe bool, params ...string) (string, error) {
 	if s.region != "" {
 		params = append(params, "--region", s.region)
 	}
 
-	out, err := s.aws.S3Api(false, params...)
+	var (
+		out string
+		err error
+	)
+
+	if probe {
+		out, err = s.aws.S3ApiProbe(params...)
+	} else {
+		out, err = s.aws.S3Api(false, params...)
+	}
+
 	if err != nil {
 		return "", fmt.Errorf("aws s3api %s: %w", params[0], err)
 	}
 
 	return out, nil
+}
+
+// withBody writes data to a private temporary file and runs fn with its path.
+func (s *S3Store) withBody(key string, data []byte, fn func(path string) error) error {
+	return withTempDir(func(dir string) error {
+		path := filepath.Join(dir, "object")
+
+		if err := os.WriteFile(path, data, iox.FullRWPermAccess); err != nil {
+			return fmt.Errorf("error while preparing s3://%s/%s: %w", s.bucket, key, err)
+		}
+
+		return fn(path)
+	})
 }
 
 // withTempDir runs fn with a new private directory, removed afterwards.

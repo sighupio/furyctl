@@ -21,17 +21,20 @@ func NewVPNClientCmd() *cobra.Command {
 		Short: "Revoke a VPN client of an EKSCluster",
 		Long: "Revoke the certificate of the VPN client <name>, so that its profile stops working. " +
 			"The VPN instances apply the new revocation list within 5 minutes.\n\n" +
-			"Requires a distribution where furyctl manages the VPN (without furyagent).",
+			"Requires a distribution where furyctl manages the VPN (without furyagent). For a cluster made with " +
+			"the installer-eks modules without furyctl, give --bucket and --region instead.",
 		Example: `  furyctl delete vpn-client alice                            Revoke the VPN client alice
   furyctl delete vpn-client alice --force                    Revoke it without asking for confirmation
   furyctl delete vpn-client alice --config mycluster.yaml    Use a custom configuration file
+  furyctl delete vpn-client alice --bucket <vpn_bucket_name> --region eu-west-1
+                                                             Use the output of the installer-eks vpn module
 `,
 		Args:   vpn.ClientNameArg,
 		PreRun: vpn.PreRun("delete"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 
-			manager, _, err := vpn.Manager("delete")
+			manager, _, err := vpn.Manager(cmd, "delete")
 			if err != nil {
 				return err //nolint:wrapcheck // already explained.
 			}

@@ -174,6 +174,10 @@ func (r *recordingAWS) S3Api(_ bool, params ...string) (string, error) {
 	return "{}", nil
 }
 
+func (r *recordingAWS) S3ApiProbe(params ...string) (string, error) {
+	return r.S3Api(false, params...)
+}
+
 func TestNewNativeManager(t *testing.T) {
 	t.Parallel()
 

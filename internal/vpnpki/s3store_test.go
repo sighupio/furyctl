@@ -38,6 +38,8 @@ type fakeS3 struct {
 	calls   [][]string
 	temps   []string
 	failOn  string
+	// Each next conditional write gets one of createErrs, in order, before S3 answers.
+	createErrs []string
 }
 
 func newFakeS3(t *testing.T) *fakeS3 {
@@ -92,6 +94,22 @@ func (f *fakeS3) S3Api(sensitive bool, params ...string) (string, error) {
 		return `{"ContentLength": 1}`, nil
 
 	case "put-object":
+		if flag(params, "--if-none-match") != "" {
+			assert.Equal(f.t, "*", flag(params, "--if-none-match"))
+
+			if len(f.createErrs) > 0 {
+				e := f.createErrs[0]
+				f.createErrs = f.createErrs[1:]
+
+				return "", fmt.Errorf("%w: An error occurred (%s) when calling the PutObject operation", errFakeAWS, e)
+			}
+
+			if _, ok := f.objects[key]; ok {
+				return "", fmt.Errorf("%w: An error occurred (PreconditionFailed) when calling the PutObject "+
+					"operation: At least one of the pre-conditions you specified did not hold", errFakeAWS)
+			}
+		}
+
 		body := flag(params, "--body")
 		f.temps = append(f.temps, filepath.Dir(body))
 
@@ -119,6 +137,10 @@ func (f *fakeS3) S3Api(sensitive bool, params ...string) (string, error) {
 	}
 
 	return "", fmt.Errorf("%w: unexpected command %v", errFakeAWS, params)
+}
+
+func (f *fakeS3) S3ApiProbe(params ...string) (string, error) {
+	return f.S3Api(false, params...)
 }
 
 func (f *fakeS3) list(prefix string) (string, error) {
@@ -219,6 +241,57 @@ func TestS3StoreErrors(t *testing.T) {
 	}
 }
 
+func TestS3StoreCreate(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	conditional := func(f *fakeS3) int {
+		n := 0
+
+		for _, c := range f.calls {
+			if c[0] == "put-object" && flag(c, "--if-none-match") == "*" {
+				n++
+			}
+		}
+
+		return n
+	}
+
+	f := newFakeS3(t)
+	s := vpnpki.NewS3Store(f, f.bucket, "eu-west-1")
+
+	// 412 means that the object exists, and it is left as it is.
+	require.NoError(t, s.Create(ctx, "pki/vpn/ca.key", []byte("first")))
+	require.ErrorIs(t, s.Create(ctx, "pki/vpn/ca.key", []byte("second")), vpnpki.ErrExists)
+	assert.Equal(t, []byte("first"), f.objects["pki/vpn/ca.key"])
+
+	// 409 is retried a few times.
+	f = newFakeS3(t)
+	f.createErrs = []string{"ConditionalRequestConflict", "ConditionalRequestConflict"}
+	s = vpnpki.NewS3Store(f, f.bucket, "eu-west-1")
+	require.NoError(t, s.Create(ctx, "pki/vpn/ca.key", []byte("x")))
+	assert.Equal(t, 3, conditional(f))
+
+	f = newFakeS3(t)
+	f.createErrs = []string{"ConditionalRequestConflict", "ConditionalRequestConflict", "ConditionalRequestConflict"}
+	s = vpnpki.NewS3Store(f, f.bucket, "eu-west-1")
+	err := s.Create(ctx, "pki/vpn/ca.key", []byte("x"))
+	require.ErrorIs(t, err, errFakeAWS)
+	require.NotErrorIs(t, err, vpnpki.ErrExists)
+	assert.Equal(t, 3, conditional(f))
+	assert.NotContains(t, f.objects, "pki/vpn/ca.key")
+
+	// 403 and any other error stop at once, and are not taken for an existing object.
+	f = newFakeS3(t)
+	f.createErrs = []string{"AccessDenied"}
+	s = vpnpki.NewS3Store(f, f.bucket, "eu-west-1")
+	err = s.Create(ctx, "pki/vpn/ca.key", []byte("x"))
+	require.ErrorIs(t, err, errFakeAWS)
+	require.NotErrorIs(t, err, vpnpki.ErrExists)
+	assert.Equal(t, 1, conditional(f))
+	assert.NotContains(t, f.objects, "pki/vpn/ca.key")
+}
+
 func TestS3StoreWithManager(t *testing.T) {
 	t.Parallel()
 
@@ -237,6 +310,13 @@ func TestS3StoreWithManager(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, clients, 1)
 	assert.True(t, clients[0].Revoked)
+
+	// The path of furyctl apply sends no conditional write, so it keeps working with AWS CLI 2.8.12, and
+	// checks the CA with its two keys instead of listing the whole PKI.
+	for _, c := range f.calls {
+		assert.NotContains(t, c, "--if-none-match")
+		assert.NotEqual(t, "pki/vpn", flag(c, "--prefix"))
+	}
 }
 
 // fakeAWSScript is an "aws" executable that serves s3api from a directory.
@@ -246,13 +326,14 @@ root="$FAKE_S3_ROOT"
 echo "$*" >> "$root/../calls"
 shift # s3api
 cmd="$1"; shift
-bucket= key= prefix= body= out=
+bucket= key= prefix= body= out= nonematch=
 while [ $# -gt 0 ]; do
   case "$1" in
     --bucket) bucket="$2"; shift 2;;
     --key) key="$2"; shift 2;;
     --prefix) prefix="$2"; shift 2;;
     --body) body="$2"; shift 2;;
+    --if-none-match) nonematch="$2"; shift 2;;
     --region|--output) shift 2;;
     *) out="$1"; shift;;
   esac
@@ -268,7 +349,13 @@ case "$cmd" in
     done < <(find "$root" -type f | sort)
     if [ -n "$found" ]; then echo ']}'; else echo '{"RequestCharged": null}'; fi;;
   get-object) cp "$root/$key" "$out"; echo '{"ContentLength": 1}';;
-  put-object) mkdir -p "$(dirname "$root/$key")"; cp "$body" "$root/$key"; echo '{"ETag": "x"}';;
+  put-object)
+    if [ "$bucket" = denied ]; then echo "An error occurred (AccessDenied) when calling the PutObject operation: Access Denied" >&2; exit 254; fi
+    if [ -n "$nonematch" ] && [ -e "$root/$key" ]; then
+      echo "An error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold" >&2
+      exit 254
+    fi
+    mkdir -p "$(dirname "$root/$key")"; cp "$body" "$root/$key"; echo '{"ETag": "x"}';;
 esac
 `
 
@@ -309,4 +396,22 @@ func TestS3StoreThroughAWSCLIRunner(t *testing.T) {
 	_, err = vpnpki.NewS3Store(runner, "denied", "eu-west-1").List(ctx, "pki/")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "AccessDenied")
+
+	// The conditional write reads the answers of the real runner.
+	require.ErrorIs(t, s.Create(ctx, "pki/vpn/ca.crt", []byte("other\n")), vpnpki.ErrExists)
+	require.NoError(t, s.Create(ctx, "pki/vpn/ta.key", []byte("ta\n")))
+
+	err = vpnpki.NewS3Store(runner, "denied", "eu-west-1").Create(ctx, "pki/vpn/ta.key", []byte("ta\n"))
+	require.Error(t, err)
+	require.NotErrorIs(t, err, vpnpki.ErrExists)
+	assert.Contains(t, err.Error(), "AccessDenied")
+
+	got, err = s.Get(ctx, "pki/vpn/ca.crt")
+	require.NoError(t, err)
+	assert.Equal(t, []byte("ca\n"), got)
+
+	calls, err = os.ReadFile(filepath.Join(dir, "calls"))
+	require.NoError(t, err)
+	assert.Contains(t, string(calls), "s3api put-object --bucket furyagent-bucket --key pki/vpn/ta.key --body ")
+	assert.Contains(t, string(calls), "--if-none-match *")
 }
