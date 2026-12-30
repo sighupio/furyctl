@@ -37,6 +37,7 @@ type Distribution struct {
 	*cluster.OperationPhase
 
 	DryRun                             bool
+	Force                              []string
 	DistroPath                         string
 	ConfigPath                         string
 	InfrastructureTerraformOutputsPath string
@@ -115,6 +116,11 @@ func (d *Distribution) PreparePostTerraform(
 	mCfg.Data["checks"] = map[any]any{
 		"storageClassAvailable": true,
 	}
+
+	mCfg.Data["options"]["replaceResources"] = cluster.IsForceEnabledForFeature(
+		d.Force,
+		cluster.ForceFeatureReplaceResources,
+	)
 
 	if err := d.CopyKFDToConfig(&mCfg, d.DistroPath); err != nil {
 		return nil, fmt.Errorf("error copying kfd to config: %w", err)

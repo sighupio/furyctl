@@ -18,6 +18,7 @@ const (
 	ForceFeatureMigrations       string = "migrations"
 	ForceFeatureUpgrades         string = "upgrades"
 	ForceFeaturePodsRunningCheck string = "pods-running-check"
+	ForceFeatureReplaceResources string = "replace-resources"
 )
 
 func IsForceEnabledForFeature(force []string, feature string) bool {

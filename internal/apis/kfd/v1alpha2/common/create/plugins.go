@@ -35,6 +35,7 @@ type Plugins struct {
 	helmfileRunner *helmfile.Runner
 	shellRunner    *shell.Runner
 	dryRun         bool
+	force          []string
 	kfd            config.KFD
 	kind           string
 	paths          cluster.CreatorPaths
@@ -45,6 +46,7 @@ func NewPlugins(
 	kfdManifest config.KFD,
 	kind string,
 	dryRun bool,
+	force []string,
 ) *Plugins {
 	phaseOp := cluster.NewOperationPhase(
 		path.Join(paths.WorkDir, cluster.OperationPhasePlugins),
@@ -55,6 +57,7 @@ func NewPlugins(
 	return &Plugins{
 		OperationPhase: phaseOp,
 		dryRun:         dryRun,
+		force:          force,
 		kind:           kind,
 		helmfileRunner: helmfile.NewRunner(
 			execx.NewStdExecutor(),
@@ -106,6 +109,11 @@ func (p *Plugins) Exec() error {
 	}
 
 	p.CopyPathsToConfig(&mCfg)
+
+	mCfg.Data["options"]["replaceResources"] = cluster.IsForceEnabledForFeature(
+		p.force,
+		cluster.ForceFeatureReplaceResources,
+	)
 
 	if !distribution.HasFeature(p.kfd, distribution.FeatureKubeconfigInSchema) {
 		mCfg.Data["paths"]["kubeconfig"] = os.Getenv("KUBECONFIG")

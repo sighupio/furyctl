@@ -879,6 +879,7 @@ func (v *ClusterCreator) setupPhases(upgr *upgrade.Upgrade, upgradeFlag bool, st
 			v.dryRun,
 			v.phase,
 			upgr,
+			v.force,
 		),
 		v.dryRun,
 		upgr,
@@ -889,6 +890,7 @@ func (v *ClusterCreator) setupPhases(upgr *upgrade.Upgrade, upgradeFlag bool, st
 		v.kfdManifest,
 		string(v.furyctlConf.Kind),
 		v.dryRun,
+		v.force,
 	)
 
 	preflight, err := create.NewPreFlight(

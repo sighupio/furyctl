@@ -557,7 +557,10 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice(
 		"force",
 		[]string{},
-		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations. Options are: all, upgrades, migrations, pods-running-check",
+		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations. "+
+			"With replace-resources, furyctl deletes and creates again all the resources that the API server refuses to update: "+
+			"the data of a replaced PVC and the custom resources of a replaced CRD are lost. "+
+			"Options are: all, upgrades, migrations, pods-running-check, replace-resources",
 	)
 
 	if err := cmd.RegisterFlagCompletionFunc("force", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
@@ -565,6 +568,7 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 			cluster.ForceFeatureAll,
 			cluster.ForceFeatureMigrations,
 			cluster.ForceFeaturePodsRunningCheck,
+			cluster.ForceFeatureReplaceResources,
 			cluster.ForceFeatureUpgrades,
 		}, cobra.ShellCompDirectiveDefault
 	}); err != nil {

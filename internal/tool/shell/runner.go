@@ -7,11 +7,20 @@ package shell
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/google/uuid"
 
 	execx "github.com/sighupio/furyctl/internal/x/exec"
 )
+
+const refusedUpdateNote = `
+The API server refused to update a resource, and the resource was not replaced.
+Make sure that your configuration and your patches are correct.
+If they are correct, run furyctl apply again with --force replace-resources to replace the resource.
+
+CAUTION: this deletes and creates again every resource that the API server refuses to update.
+If one is a PVC, a CRD or a Namespace, its data or its custom resources are lost.`
 
 type Paths struct {
 	Shell   string
@@ -74,6 +83,7 @@ func (r *Runner) newCmd(args []string, out, errOut io.Writer) (*execx.Cmd, strin
 		Err:      errOut,
 		WorkDir:  r.paths.WorkDir,
 	})
+	cmd.OnError = explainRefusedUpdate
 
 	id := uuid.NewString()
 	r.cmds[id] = cmd
@@ -83,4 +93,20 @@ func (r *Runner) newCmd(args []string, out, errOut io.Writer) (*execx.Cmd, strin
 
 func (r *Runner) deleteCmd(id string) {
 	delete(r.cmds, id)
+}
+
+// explainRefusedUpdate adds how to continue when the script stopped because the API server refused an
+// update of kapp. When kapp replaces the resource, the error says "Creating resource".
+func explainRefusedUpdate(e *execx.CmdError) {
+	out := strings.Join(e.Text, "\n")
+
+	// The scripts can run kapp again after an error: only the last error counts.
+	i := strings.LastIndex(out, "kapp: Error:")
+	if i < 0 {
+		return
+	}
+
+	if strings.Contains(out[i:], "Updating resource") && strings.Contains(out[i:], "(reason: Invalid)") {
+		e.Note = refusedUpdateNote
+	}
 }
