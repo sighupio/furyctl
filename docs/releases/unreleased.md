@@ -19,7 +19,7 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 ### All kinds
 
-- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes plugins that have been removed from the furyctl.yaml file after asking confirmation instead of silently leaving them in the cluster. Use `--keep-orphan-plugins` for the old behaviour. Non-interactive runs that remove a plugin must use `--force plugins` or `--keep-orphan-plugins`. This needs an SD version that supports it: with an older one, furyctl only shows how to delete them. See `--help` for more information.
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes plugins that have been removed from the furyctl.yaml file after asking confirmation instead of silently leaving them in the cluster. Use `--keep-orphan-plugins` for the old behaviour. Non-interactive runs that remove a plugin must use `--force plugins` or `--keep-orphan-plugins`. This needs an SD version that supports it: with an older one, furyctl only shows how to delete them. **Warning:** this also applies to storage plugins. The apply stops while a bound PersistentVolumeClaim uses a StorageClass of the plugin, also with `--force`, but after the plugin is deleted its StorageClasses can no longer create volumes. See `--help` for more information.
 
 ## Bug fixes 🐞
 
