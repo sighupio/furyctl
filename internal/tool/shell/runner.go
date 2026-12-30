@@ -16,8 +16,9 @@ import (
 
 const refusedUpdateNote = `
 The API server refused to update a resource, and the resource was not replaced.
-Make sure that your configuration and your patches are correct. If they are, the resource must be replaced:
-run furyctl apply again with --force replace-resources.
+Make sure that your configuration and your patches are correct.
+If they are correct, run furyctl apply again with --force replace-resources to replace the resource.
+
 CAUTION: this deletes and creates again every resource that the API server refuses to update.
 If one is a PVC, a CRD or a Namespace, its data or its custom resources are lost.`
 
