@@ -51,6 +51,7 @@ type ClusterCreator struct {
 	phase                string
 	dryRun               bool
 	force                []string
+	keepOrphanPlugins    bool
 	upgrade              bool
 	externalUpgradesPath string
 	postApplyPhases      []string
@@ -96,6 +97,8 @@ func (c *ClusterCreator) SetProperty(name string, value any) {
 		cluster.SetPropertyValue(value, &c.dryRun)
 	case cluster.CreatorPropertyForce:
 		cluster.SetPropertyValue(value, &c.force)
+	case cluster.CreatorPropertyKeepOrphanPlugins:
+		cluster.SetPropertyValue(value, &c.keepOrphanPlugins)
 	case cluster.CreatorPropertyUpgrade:
 		cluster.SetPropertyValue(value, &c.upgrade)
 	case cluster.CreatorPropertyExternalUpgradesPath:
@@ -134,6 +137,9 @@ func (c *ClusterCreator) Create(startFrom string, _, _ int) error {
 		c.kfdManifest,
 		string(c.furyctlConf.Kind),
 		c.dryRun,
+		c.stateStore,
+		c.keepOrphanPlugins,
+		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeaturePlugins),
 	)
 
 	preflight := create.NewPreFlight(
@@ -201,6 +207,10 @@ func (c *ClusterCreator) Create(startFrom string, _, _ int) error {
 		if err := preupgradePhase.Exec(); err != nil {
 			return fmt.Errorf("error while executing preupgrade phase: %w", err)
 		}
+	}
+
+	if err := pluginsPhase.CheckRemoved(true, c.phase, false); err != nil {
+		return fmt.Errorf("error while checking the removed plugins: %w", err)
 	}
 
 	switch c.phase {

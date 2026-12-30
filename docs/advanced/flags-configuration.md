@@ -359,6 +359,9 @@ The flags configuration includes built-in validation that will **stop execution*
 - `upgradeNode` (string) - Specific node to upgrade
 - `airgapBundle` (string) - Air-gapped bundle path
 - `forceExtract` (bool) - Force bundle re-extraction
+- `keepOrphanPlugins` (bool) - Keep in the cluster the plugins removed from `spec.plugins`. By default, apply deletes them
+
+Apply asks for confirmation before deleting the plugins removed from `spec.plugins`; `--force plugins` or `--force all` skips it, so non-interactive runs pass `--force plugins`. Use `--keep-orphan-plugins` to get past a prune that keeps failing.
 
 ### Delete Command Flags
 

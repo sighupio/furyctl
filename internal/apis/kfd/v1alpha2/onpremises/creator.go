@@ -62,6 +62,7 @@ type ClusterCreator struct {
 	phase                string
 	dryRun               bool
 	force                []string
+	keepOrphanPlugins    bool
 	upgrade              bool
 	externalUpgradesPath string
 	upgradeNode          string
@@ -122,6 +123,8 @@ func (c *ClusterCreator) SetProperty(name string, value any) {
 		cluster.SetPropertyValue(value, &c.dryRun)
 	case cluster.CreatorPropertyForce:
 		cluster.SetPropertyValue(value, &c.force)
+	case cluster.CreatorPropertyKeepOrphanPlugins:
+		cluster.SetPropertyValue(value, &c.keepOrphanPlugins)
 	case cluster.CreatorPropertyUpgrade:
 		cluster.SetPropertyValue(value, &c.upgrade)
 	case cluster.CreatorPropertyExternalUpgradesPath:
@@ -189,6 +192,9 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		c.kfdManifest,
 		string(c.furyctlConf.Kind),
 		c.dryRun,
+		c.stateStore,
+		c.keepOrphanPlugins,
+		cluster.IsForceEnabledForFeature(c.force, cluster.ForceFeaturePlugins),
 	)
 
 	preflight := create.NewPreFlight(
@@ -228,6 +234,12 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		action, err := c.stagedUpgradeDecision(existingUpgradeState, status.Diffs, startFrom)
 		if err != nil {
 			return err
+		}
+		// A run that finds staged workers saves the configuration before the plugins phase, or without it.
+		if existingUpgradeState.HasStagedWorkers() {
+			if err := pluginsPhase.CheckRemoved(true, c.phase, true); err != nil {
+				return fmt.Errorf("error while checking the removed plugins: %w", err)
+			}
 		}
 		if action == stagedUpgradeFinalize {
 			if c.dryRun {
@@ -332,6 +344,12 @@ func (c *ClusterCreator) Create(startFrom string, _, podRunningCheckTimeout int)
 		if err := preupgradePhase.Exec(); err != nil {
 			return fmt.Errorf("error while executing preupgrade phase: %w", err)
 		}
+	}
+
+	// A run that stages workers saves the configuration before the plugins phase, one with --upgrade-node without it.
+	savesEarly := c.upgradeNode != "" || (len(workerNodes) > 0 && upgr.IncludesWorkerUpgrade)
+	if err := pluginsPhase.CheckRemoved(status.ClusterExists, c.phase, savesEarly); err != nil {
+		return fmt.Errorf("error while checking the removed plugins: %w", err)
 	}
 
 	appliedUpgradeState, err := c.executePhase(

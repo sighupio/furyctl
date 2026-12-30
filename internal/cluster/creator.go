@@ -30,6 +30,7 @@ const (
 	CreatorPropertyExternalUpgradesPath = "externalupgradespath"
 	CreatorPropertyUpgradeNode          = "upgradenode"
 	CreatorPropertyPostApplyPhases      = "postapplyphases"
+	CreatorPropertyKeepOrphanPlugins    = "keeporphanplugins"
 )
 
 var (

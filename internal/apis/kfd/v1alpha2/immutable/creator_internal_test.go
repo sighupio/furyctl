@@ -403,7 +403,7 @@ func TestRouteStagedUpgradeRefusesUpgradeNodeChanges(t *testing.T) {
 				upgradeStateStore: &rawUpgradeStore{raw: tc.raw},
 			}
 
-			done, err := c.routeStagedUpgrade(nil, nil, changes, StartFromFlagNotSet)
+			done, err := c.routeStagedUpgrade(nil, nil, nil, changes, StartFromFlagNotSet)
 
 			require.ErrorIs(t, err, errUpgradeNodeChanges)
 			assert.False(t, done)

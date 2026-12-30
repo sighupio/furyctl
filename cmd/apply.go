@@ -246,6 +246,8 @@ func NewApplyCmd() *cobra.Command {
 				return fmt.Errorf("error while initializing the apply: %w", err)
 			}
 
+			clusterCreator.SetProperty(cluster.CreatorPropertyKeepOrphanPlugins, viper.GetBool("keep-orphan-plugins"))
+
 			if err := clusterCreator.Create(
 				cmdFlags.StartFrom,
 				cmdFlags.ProcessTimeout,
@@ -542,6 +544,13 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 	)
 
 	cmd.Flags().Bool(
+		"keep-orphan-plugins",
+		false,
+		"Plugins removed from spec.plugins since the last successful apply are deleted from the cluster by default. "+
+			"When set, furyctl keeps them in the cluster and no longer tracks them",
+	)
+
+	cmd.Flags().Bool(
 		"vpn-auto-connect",
 		false,
 		"When set will automatically connect to the VPN that the infrastructure phase creates "+
@@ -557,13 +566,14 @@ func setupApplyCmdFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSlice(
 		"force",
 		[]string{},
-		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations. Options are: all, upgrades, migrations, pods-running-check",
+		"WARNING: furyctl won't ask for confirmation and will proceed applying upgrades and migrations, and deleting the plugins removed from spec.plugins. Options are: all, upgrades, migrations, plugins, pods-running-check",
 	)
 
 	if err := cmd.RegisterFlagCompletionFunc("force", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return []string{
 			cluster.ForceFeatureAll,
 			cluster.ForceFeatureMigrations,
+			cluster.ForceFeaturePlugins,
 			cluster.ForceFeaturePodsRunningCheck,
 			cluster.ForceFeatureUpgrades,
 		}, cobra.ShellCompDirectiveDefault

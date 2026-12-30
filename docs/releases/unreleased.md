@@ -15,11 +15,18 @@ Welcome to the latest release of `furyctl` maintained by SIGHUP by ReeVo team.
 
 - [[#837](https://github.com/sighupio/furyctl/pull/837)] The new `spec.infrastructure.upgradeFiles.source` option lets you choose how the nodes get the Flatcar update and the sysext packages during an upgrade. With `registry`, the default, the nodes pull them from the registry. With `furyctl`, furyctl downloads them and copies them to the nodes, for example when your registry mirror cannot hold them. The option needs an SD version that supports it.
 
+## Breaking Changes 💔
+
+### All kinds
+
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` now deletes plugins that have been removed from the furyctl.yaml file after asking confirmation instead of silently leaving them in the cluster. Use `--keep-orphan-plugins` for the old behaviour. Non-interactive runs that remove a plugin must use `--force plugins` or `--keep-orphan-plugins`. This needs an SD version that supports it: with an older one, furyctl only shows how to delete them. **Warning:** this also applies to storage plugins. The apply stops while a bound PersistentVolumeClaim uses a StorageClass of the plugin, also with `--force`, but after the plugin is deleted its StorageClasses can no longer create volumes. See `--help` for more information.
+
 ## Bug fixes 🐞
 
 ### All kinds
 
 - [[#846](https://github.com/sighupio/furyctl/pull/846)] The message about a newer furyctl release is now a warning that furyctl prints on stderr after the command ends. Before, it could appear in the middle of a command and break the live output, and it could corrupt output that other programs read, for example `get cluster-info --format json`.
+- [[#834](https://github.com/sighupio/furyctl/pull/834)] `furyctl apply` with `--phase` or `--start-from` now stops when you add or remove the whole configuration block of a phase that the run skips. Before, furyctl saved the change without applying it.
 
 ### Immutable
 
