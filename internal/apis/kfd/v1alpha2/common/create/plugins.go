@@ -36,6 +36,9 @@ var (
 	errRemovedDynamic = errors.New("furyctl cannot delete a plugin whose stored name or namespace is a dynamic value, " +
 		"because it does not know the value of the last apply: delete it by hand if it is not used, and use " +
 		"--keep-orphan-plugins")
+	errOtherCluster = errors.New("furyctl does not delete the removed plugins, because the metadata.name of " +
+		"furyctl.yaml is not the one of the last apply: check that this is the right cluster, and use " +
+		"--keep-orphan-plugins if you changed the name")
 )
 
 type Plugins struct {
@@ -57,6 +60,8 @@ type Plugins struct {
 	orphans []pluginItem
 	// Set by the first check: a run that finds staged workers calls CheckRemoved twice.
 	orphansChecked bool
+	// The stored metadata.name, only when furyctl.yaml has a different one.
+	otherCluster string
 }
 
 func NewPlugins(
@@ -320,7 +325,8 @@ type pluginsEntry struct {
 // pluginsConfig reads spec.plugins of a raw furyctl.yaml by name only: values, files and {env://} references
 // are never resolved. The lint forbids nested structs, hence one named type per level.
 type pluginsConfig struct {
-	Spec pluginsSpec `yaml:"spec"`
+	Metadata pluginsEntry `yaml:"metadata"`
+	Spec     pluginsSpec  `yaml:"spec"`
 }
 
 type pluginsSpec struct {
@@ -373,7 +379,7 @@ func (p *Plugins) removedPlugins() ([]pluginItem, error) {
 		return nil, fmt.Errorf("error reading spec.plugins: %w", err)
 	}
 
-	if len(removedItems(stored, current.Spec.Plugins.items())) == 0 {
+	if len(removedItems(stored.Spec.Plugins, current.Spec.Plugins.items())) == 0 {
 		return nil, nil
 	}
 
@@ -394,12 +400,16 @@ func (p *Plugins) removedPlugins() ([]pluginItem, error) {
 		return nil, fmt.Errorf("error reading the rendered spec.plugins: %w", err)
 	}
 
-	return removedItems(stored, append(current.Spec.Plugins.items(), applied.items()...)), nil
+	if stored.Metadata.Name != current.Metadata.Name {
+		p.otherCluster = stored.Metadata.Name
+	}
+
+	return removedItems(stored.Spec.Plugins, append(current.Spec.Plugins.items(), applied.items()...)), nil
 }
 
-// storedPlugins reads spec.plugins of the configuration stored by the last apply. When the read fails, the run stops
-// before it stores the new configuration over the only record of the removed plugins.
-func (p *Plugins) storedPlugins() (pluginsBlock, error) {
+// storedPlugins reads the name of the cluster and spec.plugins of the configuration stored by the last apply. When the
+// read fails, the run stops before it stores the new configuration over the only record of the removed plugins.
+func (p *Plugins) storedPlugins() (pluginsConfig, error) {
 	var stored pluginsConfig
 
 	raw, err := p.stateStore.GetConfig()
@@ -411,19 +421,19 @@ func (p *Plugins) storedPlugins() (pluginsBlock, error) {
 	case errors.Is(err, state.ErrConfigNotFound):
 		logrus.Info("No previous configuration in the cluster, no plugin will be deleted")
 
-		return pluginsBlock{}, nil
+		return pluginsConfig{}, nil
 
 	case err != nil && (p.keepOrphans || p.dryRun):
 		logrus.Warnf("Could not read the previous configuration from the cluster, no plugin will be deleted: %v", err)
 
-		return pluginsBlock{}, nil
+		return pluginsConfig{}, nil
 
 	case err != nil:
-		return pluginsBlock{}, fmt.Errorf(
+		return pluginsConfig{}, fmt.Errorf(
 			"error looking for removed plugins, use --keep-orphan-plugins to skip this check: %w", err)
 	}
 
-	return stored.Spec.Plugins, nil
+	return stored, nil
 }
 
 // removedItems lists the items of stored that current lacks, in the order of items.
@@ -481,6 +491,10 @@ func (p *Plugins) checkOrphans(canDelete bool) error {
 		return nil
 
 	// Also on a dry run, because the apply would stop here.
+	case p.otherCluster != "":
+		return fmt.Errorf("%w. Last apply: %s. Removed plugins:\n%s", errOtherCluster, p.otherCluster,
+			strings.Join(list, "\n"))
+
 	case !canDelete:
 		return fmt.Errorf("%w. Removed plugins:\n%s", errRemovalRefused, strings.Join(list, "\n"))
 
